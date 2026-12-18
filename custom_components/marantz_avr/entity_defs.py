@@ -855,6 +855,11 @@ SENSORS: tuple[SensorDef, ...] = (
 )
 
 
+def slugify_key(key: str) -> str:
+    """Return a unique-id friendly version of a state key."""
+    return "".join(c.lower() if c.isalnum() else "_" for c in key).strip("_")
+
+
 def all_queries() -> list[str]:
     """Return the unique queries needed to refresh every setting."""
     seen: dict[str, None] = {}

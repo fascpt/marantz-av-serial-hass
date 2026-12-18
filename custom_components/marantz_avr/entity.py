@@ -11,7 +11,7 @@ from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN, MANUFACTURER
 from .device import MarantzDevice
-from .entity_defs import MAIN, ZONE2, ZONE3, SettingDef
+from .entity_defs import MAIN, ZONE2, ZONE3, SettingDef, slugify_key
 
 ZONE_NAMES = {ZONE2: "Zone 2", ZONE3: "Zone 3"}
 
@@ -35,11 +35,6 @@ def device_info(device: MarantzDevice, zone: str = MAIN) -> DeviceInfo:
         name=f"{entry.title} {ZONE_NAMES[zone]}",
         via_device=main_id,
     )
-
-
-def slugify_key(key: str) -> str:
-    """Return a unique-id friendly version of a state key."""
-    return "".join(c.lower() if c.isalnum() else "_" for c in key).strip("_")
 
 
 class MarantzEntity(Entity):
@@ -79,7 +74,9 @@ class MarantzSettingEntity(MarantzEntity):
         self._attr_name = definition.name
         self._attr_unique_id = f"{device.entry.entry_id}_{slugify_key(definition.key)}"
         self._attr_icon = definition.icon
-        self._attr_entity_registry_enabled_default = definition.enabled_default
+        self._attr_entity_registry_enabled_default = device.profile.enabled_default(
+            definition
+        )
         if definition.config:
             self._attr_entity_category = EntityCategory.CONFIG
 
@@ -95,8 +92,14 @@ def setup_dynamic_entities[T: SettingDef](
     factory: Callable[[T], Entity],
     async_add_entities: Callable[[list[Entity]], None],
 ) -> Callable[[], None]:
-    """Add entities for known keys now and for newly discovered keys later."""
-    by_key = {d.key: d for d in definitions}
+    """Add entities for known keys now and for newly discovered keys later.
+
+    Profiles with a fixed entity set create those entities right away (so
+    disabled ones exist in the registry and can be enabled) and only
+    discover the keys the profile allows.
+    """
+    profile = device.profile
+    by_key = {d.key: d for d in definitions if profile.allows(d.key)}
     added: set[str] = set()
 
     def _add(keys: Iterable[str]) -> None:
@@ -106,7 +109,7 @@ def setup_dynamic_entities[T: SettingDef](
         added.update(d.key for d in new)
         async_add_entities([factory(d) for d in new])
 
-    _add([key for key in by_key if key in device.known_keys])
+    _add([key for key in by_key if key in device.known_keys or profile.is_static(key)])
 
     @callback
     def _on_new(keys: set[str]) -> None:

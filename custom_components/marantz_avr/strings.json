@@ -52,10 +52,24 @@
   "options": {
     "step": {
       "init": {
-        "title": "Input sources",
+        "title": "Receiver options",
         "data": {
-          "sources": "Sources shown in the source list"
+          "profile": "Model profile",
+          "sources": "Sources shown in the source list",
+          "signal_poll": "Poll signal info every 60 s"
+        },
+        "data_description": {
+          "profile": "Auto picks FY21 for the SR5015/SR6015/SR7015/SR8015 (paced commands, SR-series inputs and sound modes) and Original for every other model.",
+          "signal_poll": "Signal info (resolution, sample rate) is always re-read after an input or sound mode change. This adds a light poll every 60 s while the receiver is on."
         }
+      },
+      "names": {
+        "title": "Input names",
+        "description": "Name each input as you like (for example \"Apple TV\"). Leave a field blank to keep the default name."
+      },
+      "sound_modes": {
+        "title": "Sound mode per input",
+        "description": "The receiver never reports the Movie / Music / Game / Pure button over RS-232, so Home Assistant can only know it if it sets it. Pick a button for an input and it is applied 3 seconds after switching to that input (and after power on). Leave \"Don't change\" to keep the receiver's own choice; the Sound mode select then shows the last button picked in Home Assistant for that input."
       }
     }
   },
@@ -68,6 +82,30 @@
     },
     "invalid_source": {
       "message": "Unknown source: {source}"
+    },
+    "invalid_sound_mode": {
+      "message": "Unknown sound mode: {mode}"
+    },
+    "sound_mode_unavailable": {
+      "message": "{mode} is not available for the current input signal."
+    }
+  },
+  "selector": {
+    "profile": {
+      "options": {
+        "auto": "Auto (from the model name)",
+        "fy21": "FY21 (SR5015/SR6015/SR7015/SR8015)",
+        "original": "Original"
+      }
+    },
+    "input_sound_modes": {
+      "options": {
+        "none": "Don't change",
+        "Movie": "Movie",
+        "Music": "Music",
+        "Game": "Game",
+        "Pure": "Pure"
+      }
     }
   }
 }

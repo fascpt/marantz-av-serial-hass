@@ -18,15 +18,31 @@ import voluptuous as vol
 
 from .const import (
     CONF_CONNECTION_TYPE,
+    CONF_INPUT_SOUND_MODES,
+    CONF_MODEL,
+    CONF_PROFILE,
     CONF_SERIAL_URL,
+    CONF_SIGNAL_POLL,
+    CONF_SOURCE_NAMES,
     CONF_SOURCES,
     CONNECTION_NETWORK,
     CONNECTION_SERIAL,
     DEFAULT_NETWORK_PORT,
     DOMAIN,
+    NO_SOUND_MODE,
+    PROFILE_AUTO,
+    PROFILE_FY21,
+    PROFILE_ORIGINAL,
     SOURCES,
 )
-from .protocol import MarantzClient, MarantzError, Opener, serial_opener, tcp_opener
+from .protocol import (
+    MarantzClient,
+    MarantzError,
+    Opener,
+    Pacing,
+    serial_opener,
+    tcp_opener,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,7 +63,8 @@ class CannotConnect(Exception):
 
 async def validate_connection(opener: Opener) -> dict[str, str | None]:
     """Connect, check the receiver answers and return model information."""
-    client = MarantzClient(opener, heartbeat_interval=3600)
+    # Paced for every model: setup sends only a few commands.
+    client = MarantzClient(opener, pacing=Pacing(), heartbeat_interval=3600)
     try:
         await client.start(timeout=15)
     except (MarantzError, OSError, ValueError) as err:
@@ -156,7 +173,11 @@ class MarantzConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                data = {CONF_CONNECTION_TYPE: connection_type, **user_input}
+                data = {
+                    CONF_CONNECTION_TYPE: connection_type,
+                    **user_input,
+                    CONF_MODEL: info["model"],
+                }
                 if reconfigure:
                     return self.async_update_reload_and_abort(
                         self._get_reconfigure_entry(),
@@ -193,20 +214,27 @@ class MarantzConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class MarantzOptionsFlow(OptionsFlow):
-    """Options: which input sources to show."""
+    """Options: model profile, which inputs to show and their names."""
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._options: dict[str, Any] = {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the options."""
+        """Pick the profile and the inputs shown in the source list."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            self._options = {**self.config_entry.options, **user_input}
+            return await self.async_step_names()
 
         device = getattr(self.config_entry, "runtime_data", None)
         if device is not None:
+            sources = dict(device.profile.sources)
             default = device.enabled_sources()
-            names = {code: device.source_name(code) for code in SOURCES}
+            names = {code: device.source_name(code) for code in sources}
         else:
+            sources = dict(SOURCES)
             default = list(SOURCES)
             names = dict(SOURCES)
         options = [
@@ -214,16 +242,101 @@ class MarantzOptionsFlow(OptionsFlow):
                 value=code,
                 label=names[code] if names[code] == code else f"{names[code]} ({code})",
             )
-            for code in SOURCES
+            for code in sources
         ]
+        current = self.config_entry.options
+        selected = [c for c in current.get(CONF_SOURCES, default) if c in sources]
         schema = vol.Schema(
             {
                 vol.Required(
-                    CONF_SOURCES,
-                    default=self.config_entry.options.get(CONF_SOURCES, default),
+                    CONF_PROFILE, default=current.get(CONF_PROFILE, PROFILE_AUTO)
                 ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[PROFILE_AUTO, PROFILE_FY21, PROFILE_ORIGINAL],
+                        translation_key=CONF_PROFILE,
+                    )
+                ),
+                vol.Required(CONF_SOURCES, default=selected): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=options, multiple=True)
                 ),
             }
         )
+        if device is not None and device.profile.info_poll_optional:
+            schema = schema.extend(
+                {
+                    vol.Required(
+                        CONF_SIGNAL_POLL, default=current.get(CONF_SIGNAL_POLL, True)
+                    ): selector.BooleanSelector(),
+                }
+            )
         return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_names(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Name the selected inputs (blank keeps the default name)."""
+        selected: list[str] = self._options.get(CONF_SOURCES, [])
+        if user_input is not None:
+            names = {
+                code: name.strip()
+                for code, name in user_input.items()
+                if code in selected and isinstance(name, str) and name.strip()
+            }
+            self._options[CONF_SOURCE_NAMES] = names
+            device = getattr(self.config_entry, "runtime_data", None)
+            if device is not None and device.profile.sound_modes:
+                return await self.async_step_sound_modes()
+            return self.async_create_entry(data=self._options)
+
+        current = self.config_entry.options.get(CONF_SOURCE_NAMES) or {}
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    code, description={"suggested_value": current.get(code, "")}
+                ): str
+                for code in selected
+            }
+        )
+        return self.async_show_form(step_id="names", data_schema=schema)
+
+    async def async_step_sound_modes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a sound mode button to apply when switching to each input (FY21).
+
+        The receiver never reports the button over serial, so applying it on
+        every input change is the only way for HA to know it for sure.
+        """
+        selected: list[str] = self._options.get(CONF_SOURCES, [])
+        device = self.config_entry.runtime_data
+        buttons = list(device.profile.sound_modes or {})
+        if user_input is not None:
+            modes = {
+                code: mode
+                for code, mode in user_input.items()
+                if code in selected and mode in buttons
+            }
+            return self.async_create_entry(
+                data={**self._options, CONF_INPUT_SOUND_MODES: modes}
+            )
+
+        current = self.config_entry.options.get(CONF_INPUT_SOUND_MODES) or {}
+        choices = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[NO_SOUND_MODE, *buttons],
+                translation_key=CONF_INPUT_SOUND_MODES,
+            )
+        )
+        schema = vol.Schema(
+            {
+                vol.Required(code, default=current.get(code, NO_SOUND_MODE)): choices
+                for code in selected
+            }
+        )
+        return self.async_show_form(
+            step_id="sound_modes",
+            data_schema=schema,
+            description_placeholders={
+                "inputs": ", ".join(device.source_name(code) for code in selected)
+            },
+        )

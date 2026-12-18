@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 
 # Initial state: response line per "slot".  Slots are named after the prefix
 # whose value they hold.
@@ -65,7 +66,8 @@ QUERIES: dict[str, list[str]] = {
     "MV?": ["MV", "MVMAX"],
     "MU?": ["MU"],
     "SI?": ["SI"],
-    "MS?": ["MS", "SYSMI", "SYSDA"],
+    # As an SR6015 answers (18 Dec 2026), plus SYSDA.
+    "MS?": ["MS", "PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE CTRL", "SYSMI", "SYSDA"],
     "SD?": ["SD"],
     "SLP?": ["SLP"],
     "STBY?": ["STBY"],
@@ -155,6 +157,8 @@ class FakeReceiver:
     def __init__(self) -> None:
         self.state = dict(INITIAL)
         self.received: list[str] = []
+        # (monotonic time, command) for every command, to check pacing.
+        self.received_at: list[tuple[float, str]] = []
         self.server: asyncio.Server | None = None
         self.writers: list[asyncio.StreamWriter] = []
         self.port = 0
@@ -198,6 +202,7 @@ class FakeReceiver:
                     raw, buf = buf.split(b"\r", 1)
                     command = raw.decode()
                     self.received.append(command)
+                    self.received_at.append((time.monotonic(), command))
                     if self.mute_responses:
                         continue
                     for line in self.respond(command):
@@ -255,6 +260,11 @@ class FakeReceiver:
         if command.startswith("SI"):
             self.state["SI"] = command
             return [command]
+        if command in ("MSMOVIE", "MSMUSIC", "MSGAME"):
+            # An SR6015 switches button but reports only the actual mode.
+            return [self.state["MS"]]
+        if command.startswith("MSSMART"):
+            return []  # not supported by the CINEMA 40 capture
         if command.startswith("MS") and command not in ("MS?",):
             self.state["MS"] = command
             return [command]

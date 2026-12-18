@@ -80,10 +80,30 @@ data:
 
 ### Options
 
-**Configure** lets you pick which input sources appear in the source list.
-Over IP, the receiver's own source names (renamed inputs) and hidden-source
-settings are read automatically. Over RS-232 the receiver doesn't expose
-them, so the defaults from the protocol document are used.
+**Configure** lets you pick which input sources appear in the source list,
+and then name each one (for example "Apple TV" for CBL/SAT). Names set here
+win over everything else. Over IP, the receiver's own source names (renamed
+inputs) and hidden-source settings are also read. Over RS-232 the receiver
+doesn't expose them, so set the names here.
+
+### Model profiles
+
+The receiver's model name picks a profile; **Configure** can override it.
+
+- **FY21** (SR5015, SR6015, SR7015, SR8015, and any receiver that doesn't
+  report a model): commands are paced like Home Assistant's own Denon
+  RS-232 integration. One query at a time, each waiting up to 2 s for its
+  reply; at least 100 ms between commands; 3 s after power on. About 20
+  queries per refresh: settings whose entity is disabled are not queried.
+  Inputs and sound modes follow the Marantz app: the sound mode list is
+  Movie, Music, Game, Direct and Pure Direct, and a *Sound mode detail*
+  select picks the mode inside it. The volume slider equals the display
+  (46% = 46). Signal info is re-read after an input or sound mode change;
+  the extra 60 s poll can be turned off. Zone 2 is not exposed yet.
+- **Original** (every other model): unchanged behaviour.
+
+Set the log level of `custom_components.marantz_avr` to `debug` to see each
+command and reply with millisecond timings.
 
 ## Development
 

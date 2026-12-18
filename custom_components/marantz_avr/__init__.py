@@ -9,16 +9,21 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import (
     CONF_CONNECTION_TYPE,
+    CONF_MODEL,
+    CONF_PROFILE,
     CONF_SERIAL_URL,
     CONNECTION_SERIAL,
     DEFAULT_NETWORK_PORT,
     DOMAIN,
+    PROFILE_AUTO,
 )
 from .device import MarantzDevice
+from .profiles import Profile, resolve_profile
 from .protocol import (
     MarantzClient,
     MarantzConnectionError,
     Opener,
+    probe_model,
     serial_opener,
     tcp_opener,
 )
@@ -42,20 +47,41 @@ def opener_from_config(data: dict) -> Opener:
     return tcp_opener(data[CONF_HOST], data.get(CONF_PORT, DEFAULT_NETWORK_PORT))
 
 
+async def _async_profile(hass: HomeAssistant, entry: MarantzConfigEntry) -> Profile:
+    """Return the profile, probing the model once if it isn't known yet."""
+    option = entry.options.get(CONF_PROFILE, PROFILE_AUTO)
+    if option != PROFILE_AUTO or CONF_MODEL in entry.data:
+        return resolve_profile(option, entry.data.get(CONF_MODEL))
+    # Entries created before profiles existed: ask once, paced, and remember.
+    model = await probe_model(opener_from_config(dict(entry.data)))
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_MODEL: model}
+    )
+    return resolve_profile(option, model)
+
+
+def _not_ready(err: Exception) -> ConfigEntryNotReady:
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key="cannot_connect",
+        translation_placeholders={"error": str(err)},
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: MarantzConfigEntry) -> bool:
     """Set up a receiver from a config entry."""
-    client = MarantzClient(opener_from_config(dict(entry.data)))
-    device = MarantzDevice(hass, entry, client)
+    try:
+        profile = await _async_profile(hass, entry)
+    except MarantzConnectionError as err:
+        raise _not_ready(err) from err
+    client = MarantzClient(opener_from_config(dict(entry.data)), pacing=profile.pacing)
+    device = MarantzDevice(hass, entry, client, profile)
     await device.async_load()
     try:
         await device.async_start()
     except MarantzConnectionError as err:
         await device.async_stop()
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-            translation_placeholders={"error": str(err)},
-        ) from err
+        raise _not_ready(err) from err
 
     entry.runtime_data = device
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

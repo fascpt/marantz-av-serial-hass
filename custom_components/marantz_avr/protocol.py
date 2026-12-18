@@ -12,9 +12,10 @@ a long-lived connection open and maintains a key/value state cache.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import time
 from urllib.parse import urlparse
@@ -25,10 +26,64 @@ CR = b"\r"
 DEFAULT_PORT = 23
 DEFAULT_BAUDRATE = 9600
 
-# The spec requires at least 50 ms between commands and 1 s after power on.
+# Original (unpaced) timing: fire-and-forget, 60 ms apart, 1 s after power on.
 COMMAND_INTERVAL = 0.06
 POWER_ON_DELAY = 1.0
 POWER_ON_COMMANDS = frozenset({"PWON", "ZMON", "Z2ON", "Z3ON"})
+
+# Queries answered with several lines.  With pacing these are not waited on;
+# the sender pauses for ``Pacing.multi_response_delay`` instead (as the
+# denon-rs232 library does for its multi-response queries).
+MULTI_RESPONSE_QUERIES = frozenset(
+    {
+        "CV?",
+        # An SR6015 answers MS? with MS, PSDRC, PSLFE, PSBAS, PSTRE,
+        # PSTONE CTRL and SYSMI lines (seen live, 18 Dec 2026).
+        "MS?",
+        "Z2?",
+        "Z3?",
+        "Z2CV?",
+        "Z3CV?",
+        "TR?",
+        "SSINFSIGRES ?",
+        "SSINFFRM ?",
+        "SSFUN ?",
+        "SSSOD ?",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Pacing:
+    """Send-and-wait pacing.
+
+    Modelled on the denon-rs232 library used by Home Assistant core: one
+    query at a time, each waiting for its reply or a timeout; set commands
+    are written and not waited on; a pause after power on.  On top of that
+    the Marantz protocol's minimum interval between commands ("Send the
+    COMMAND in 50ms or more intervals") is enforced, which the library
+    does not do.
+    """
+
+    gap: float = 0.1
+    query_timeout: float = 2.0
+    multi_response_delay: float = 0.3
+    power_on_delay: float = 3.0
+
+
+def reply_prefix(command: str) -> str | None:
+    """Return the prefix of the reply to a query, or None for a set command."""
+    if command == "SYMO":
+        return "SYMO"
+    if not command.endswith("?"):
+        return None
+    return command[:-1].rstrip() or None
+
+
+def is_volume_set(command: str) -> bool:
+    """Return True for an absolute main zone volume command (``MV455``)."""
+    return command.startswith("MV") and command[2:].isdigit()
+
 
 # Keys for which the receiver reports both an ON/OFF flag and a level using
 # the same prefix (e.g. ``CVSW ON`` and ``CVSW 50``).  ON/OFF values are stored
@@ -358,13 +413,27 @@ class MarantzConnectionError(MarantzError):
     """Raised when the receiver can't be reached."""
 
 
+@dataclass(slots=True)
+class _Item:
+    """A queued command and, optionally, who waits for it to be sent."""
+
+    command: str
+    future: asyncio.Future[str | None] | None = field(default=None)
+
+
 class MarantzClient:
-    """Persistent connection to a Marantz receiver with a state cache."""
+    """Persistent connection to a Marantz receiver with a state cache.
+
+    Without ``pacing`` commands are written 60 ms apart without waiting for
+    replies (the original behaviour).  With ``pacing`` they go out one at a
+    time following the rules in :class:`Pacing`.
+    """
 
     def __init__(
         self,
         opener: Opener,
         *,
+        pacing: Pacing | None = None,
         heartbeat_interval: float = 30.0,
         response_timeout: float = 5.0,
         reconnect_interval: float = 5.0,
@@ -372,18 +441,27 @@ class MarantzClient:
     ) -> None:
         """Initialize the client."""
         self._opener = opener
+        self._pacing = pacing
         self._heartbeat_interval = heartbeat_interval
         self._response_timeout = response_timeout
         self._reconnect_interval = reconnect_interval
         self._max_reconnect_interval = max_reconnect_interval
 
         self.state: dict[str, str] = {}
+        # Monotonic time each key was last reported, changed or not.
+        self.last_seen: dict[str, float] = {}
         self._update_callbacks: list[UpdateCallback] = []
         self._connection_callbacks: list[ConnectionCallback] = []
         self._connect_callbacks: list[Callable[[], Awaitable[None]]] = []
 
         self._writer: asyncio.StreamWriter | None = None
-        self._queue: asyncio.Queue[str] = asyncio.Queue()
+        self._queue: deque[_Item] = deque()
+        self._queue_event = asyncio.Event()
+        self._idle = asyncio.Event()
+        self._idle.set()
+        self._in_flight = False
+        self._last_done = 0.0
+        self._last_tx = 0.0
         self._waiters: list[tuple[str, asyncio.Future[str]]] = []
         self._run_task: asyncio.Task[None] | None = None
         self._connected = False
@@ -397,6 +475,11 @@ class MarantzClient:
     def connected(self) -> bool:
         """Return True while connected and the receiver is responding."""
         return self._connected
+
+    @property
+    def paced(self) -> bool:
+        """Return True if commands are paced (send-and-wait)."""
+        return self._pacing is not None
 
     def add_update_callback(self, callback: UpdateCallback) -> Callable[[], None]:
         """Register a callback for state updates; returns an unsubscribe."""
@@ -440,24 +523,38 @@ class MarantzClient:
     async def send(self, *commands: str) -> None:
         """Queue one or more commands for sending."""
         for command in commands:
-            self._queue.put_nowait(command)
+            self._enqueue(_Item(command))
+
+    async def ask(self, command: str) -> str | None:
+        """Queue a command and wait until it has been sent.
+
+        With pacing, a query returns its reply line, or None if the receiver
+        did not answer within the timeout.  Set commands (and every command
+        without pacing) return None once written.
+        """
+        future: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        self._enqueue(_Item(command, future))
+        return await future
 
     async def request(
         self, command: str, response_prefix: str, timeout: float | None = None
     ) -> str:
         """Send a command and wait for the first line starting with a prefix.
 
-        Returns the full raw line.
+        Returns the full raw line.  With pacing the timeout counts from when
+        the command is written, not from when it is queued.
         """
+        timeout = timeout if timeout is not None else self._response_timeout
         loop = asyncio.get_running_loop()
         future: asyncio.Future[str] = loop.create_future()
         waiter = (response_prefix, future)
         self._waiters.append(waiter)
         try:
-            await self.send(command)
-            return await asyncio.wait_for(
-                future, timeout if timeout is not None else self._response_timeout
-            )
+            if self._pacing is None:
+                await self.send(command)
+                return await asyncio.wait_for(future, timeout)
+            await self.ask(command)
+            return await asyncio.wait_for(future, timeout)
         finally:
             if waiter in self._waiters:
                 self._waiters.remove(waiter)
@@ -465,16 +562,55 @@ class MarantzClient:
     async def drain(self) -> None:
         """Wait until every queued command has been sent.
 
-        Responses arrive within 200 ms of a request, so callers should allow
-        a short grace period after this returns.
+        Without pacing, responses arrive within 200 ms of a request, so
+        callers should allow a short grace period after this returns.
         """
-        await self._queue.join()
+        await self._idle.wait()
 
     async def query(self, commands: Iterable[str]) -> None:
         """Queue several status requests."""
         await self.send(*commands)
 
     # -- internals ----------------------------------------------------------
+
+    def _enqueue(self, item: _Item) -> None:
+        if self._pacing is not None:
+            command = item.command
+            if is_volume_set(command):
+                # A newer absolute volume replaces one still waiting to go out.
+                for old in [i for i in self._queue if is_volume_set(i.command)]:
+                    self._queue.remove(old)
+                    _resolve(old, None)
+            elif (
+                item.future is None
+                and reply_prefix(command) is not None
+                and any(i.command == command and i.future is None for i in self._queue)
+            ):
+                # The same query is already waiting to be sent.
+                return
+        self._queue.append(item)
+        self._idle.clear()
+        self._queue_event.set()
+
+    async def _next_item(self) -> _Item:
+        while not self._queue:
+            self._queue_event.clear()
+            await self._queue_event.wait()
+        self._in_flight = True
+        return self._queue.popleft()
+
+    def _item_done(self) -> None:
+        self._in_flight = False
+        if not self._queue:
+            self._idle.set()
+
+    def _clear_queue(self) -> None:
+        while self._queue:
+            item = self._queue.popleft()
+            if item.future is not None and not item.future.done():
+                item.future.set_exception(MarantzConnectionError("Disconnected"))
+        if not self._in_flight:
+            self._idle.set()
 
     def _set_connected(self, connected: bool) -> None:
         if connected == self._connected:
@@ -508,6 +644,8 @@ class MarantzClient:
 
             self._writer = writer
             self._last_rx = time.monotonic()
+            self._last_done = 0.0
+            healthy = False
             _LOGGER.debug("Connected")
             tasks = [
                 asyncio.create_task(self._read_loop(reader)),
@@ -523,6 +661,7 @@ class MarantzClient:
                 except TimeoutError:
                     _LOGGER.debug("No response from receiver after connecting")
                 else:
+                    healthy = True
                     delay = self._reconnect_interval
                     self._set_connected(True)
                     for handler in list(self._connect_callbacks):
@@ -541,10 +680,11 @@ class MarantzClient:
                 self._set_connected(False)
                 self._fail_waiters()
                 # Don't replay stale commands after a reconnect.
-                while not self._queue.empty():
-                    self._queue.get_nowait()
-                    self._queue.task_done()
+                self._clear_queue()
             if not self._closing:
+                if healthy:
+                    # The connection worked: start backing off afresh.
+                    delay = self._reconnect_interval
                 _LOGGER.debug("Disconnected; reconnecting in %ss", delay)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, self._max_reconnect_interval)
@@ -579,7 +719,9 @@ class MarantzClient:
                 buffer = b""
 
     def _handle_line(self, line: str) -> None:
-        _LOGGER.debug("RX %s", line)
+        _LOGGER.debug(
+            "RX %s (+%.0f ms)", line, (time.monotonic() - self._last_tx) * 1000
+        )
         for prefix, future in list(self._waiters):
             if line.startswith(prefix) and not future.done():
                 future.set_result(line)
@@ -587,7 +729,9 @@ class MarantzClient:
         if not updates:
             return
         changed = []
+        now = time.monotonic()
         for update in updates:
+            self.last_seen[update.key] = now
             if self.state.get(update.key) != update.value:
                 self.state[update.key] = update.value
                 changed.append(update)
@@ -599,18 +743,63 @@ class MarantzClient:
             except Exception:
                 _LOGGER.exception("Error in update callback")
 
+    async def _write(self, writer: asyncio.StreamWriter, command: str) -> None:
+        now = time.monotonic()
+        _LOGGER.debug("TX %s (+%.0f ms)", command, (now - self._last_tx) * 1000)
+        self._last_tx = now
+        writer.write(command.encode("ascii", errors="replace") + CR)
+        await writer.drain()
+
     async def _write_loop(self, writer: asyncio.StreamWriter) -> None:
         while True:
-            command = await self._queue.get()
+            item = await self._next_item()
             try:
-                _LOGGER.debug("TX %s", command)
-                writer.write(command.encode("ascii", errors="replace") + CR)
-                await writer.drain()
-                await asyncio.sleep(
-                    POWER_ON_DELAY if command in POWER_ON_COMMANDS else COMMAND_INTERVAL
-                )
+                if self._pacing is None:
+                    await self._write(writer, item.command)
+                    _resolve(item, None)
+                    await asyncio.sleep(
+                        POWER_ON_DELAY
+                        if item.command in POWER_ON_COMMANDS
+                        else COMMAND_INTERVAL
+                    )
+                else:
+                    await self._paced_send(writer, item, self._pacing)
+            except BaseException:
+                if item.future is not None and not item.future.done():
+                    item.future.set_exception(MarantzConnectionError("Disconnected"))
+                raise
             finally:
-                self._queue.task_done()
+                self._item_done()
+
+    async def _paced_send(
+        self, writer: asyncio.StreamWriter, item: _Item, pacing: Pacing
+    ) -> None:
+        command = item.command
+        wait = self._last_done + pacing.gap - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        reply: str | None = None
+        prefix = reply_prefix(command)
+        if prefix is not None and command not in MULTI_RESPONSE_QUERIES:
+            future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+            waiter = (prefix, future)
+            self._waiters.append(waiter)
+            try:
+                await self._write(writer, command)
+                reply = await asyncio.wait_for(future, pacing.query_timeout)
+            except TimeoutError:
+                _LOGGER.debug("No reply to %s", command)
+            finally:
+                if waiter in self._waiters:
+                    self._waiters.remove(waiter)
+        else:
+            await self._write(writer, command)
+            if command in MULTI_RESPONSE_QUERIES:
+                await asyncio.sleep(pacing.multi_response_delay)
+        if command in POWER_ON_COMMANDS:
+            await asyncio.sleep(pacing.power_on_delay)
+        self._last_done = time.monotonic()
+        _resolve(item, reply)
 
     async def _heartbeat_loop(self) -> None:
         while True:
@@ -622,3 +811,25 @@ class MarantzClient:
             except TimeoutError:
                 _LOGGER.warning("Receiver stopped responding; reconnecting")
                 return
+
+
+def _resolve(item: _Item, value: str | None) -> None:
+    if item.future is not None and not item.future.done():
+        item.future.set_result(value)
+
+
+async def probe_model(opener: Opener, timeout: float = 15.0) -> str | None:
+    """Connect with pacing, ask for the model name (SYMO) and disconnect.
+
+    Returns None if the receiver does not report a model.  Raises
+    :class:`MarantzConnectionError` if it can't be reached.
+    """
+    client = MarantzClient(opener, pacing=Pacing(), heartbeat_interval=3600)
+    await client.start(timeout=timeout)
+    try:
+        line = await client.request("SYMO", "SYMO", timeout=3)
+    except (TimeoutError, MarantzError):
+        return None
+    finally:
+        await client.stop()
+    return line[4:].strip() or None
