@@ -21,6 +21,7 @@ from .const import (
     CONF_MODEL,
     CONF_PROFILE,
     CONF_SERIAL_URL,
+    CONF_SIGNAL_POLL,
     CONF_SOURCE_NAMES,
     CONF_SOURCES,
     CONNECTION_NETWORK,
@@ -258,6 +259,14 @@ class MarantzOptionsFlow(OptionsFlow):
                 ),
             }
         )
+        if device is not None and device.profile.info_poll_optional:
+            schema = schema.extend(
+                {
+                    vol.Required(
+                        CONF_SIGNAL_POLL, default=current.get(CONF_SIGNAL_POLL, True)
+                    ): selector.BooleanSelector(),
+                }
+            )
         return self.async_show_form(step_id="init", data_schema=schema)
 
     async def async_step_names(

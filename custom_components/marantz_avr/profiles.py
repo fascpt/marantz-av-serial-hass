@@ -57,6 +57,11 @@ class Profile:
     # original profile shows raw MS values and sends MS<label>.
     sound_modes: dict[str, str] | None = None
     sound_mode_detail: bool = False
+    # Signal info (SSINF) is re-read this long after these keys change.
+    info_triggers: tuple[str, ...] = ("SI", "MS", "ZM")
+    info_delay: float = 3.0
+    # Whether the 60 s signal info poll can be turned off in the options.
+    info_poll_optional: bool = False
 
     def is_static(self, key: str) -> bool:
         """Return True for a setting created up front."""
@@ -167,6 +172,9 @@ FY21 = Profile(
     volume_scale=100.0,
     sound_modes=FY21_SOUND_MODES,
     sound_mode_detail=True,
+    info_triggers=("SI", "MS"),
+    info_delay=2.0,
+    info_poll_optional=True,
 )
 
 PROFILES: dict[str, Profile] = {p.key: p for p in (ORIGINAL, FY21)}

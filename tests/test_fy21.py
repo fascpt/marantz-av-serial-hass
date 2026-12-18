@@ -242,3 +242,48 @@ async def test_detail_not_available(
         )
     assert receiver.received.count("MSRIGHT") == 2  # one full cycle
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_signal_info_after_input_change(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    from dataclasses import replace
+    from unittest.mock import patch
+
+    from custom_components.marantz_avr import profiles
+
+    fast = replace(profiles.FY21, info_delay=0.05)
+    with (
+        patch.dict(profiles.PROFILES, {"fy21": fast}),
+        patch.object(profiles, "FY21", fast),
+    ):
+        entry = await setup_sr6015(hass, receiver)
+    receiver.received.clear()
+    await receiver.push("SIBD")
+    await receiver.push("MSDOLBY ATMOS")
+    await _sent(receiver, "SSINFAISFSV ?")
+    await asyncio.sleep(0.2)
+    # Two changes in a row -> one re-read.
+    assert receiver.received.count("SSINFAISFSV ?") == 1
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_signal_poll_option(hass: HomeAssistant, receiver: FakeReceiver) -> None:
+    entry = await setup_sr6015(hass, receiver, options={"signal_poll": False})
+    assert not entry.runtime_data.signal_poll_enabled
+    await hass.config_entries.async_unload(entry.entry_id)
+    entry2 = await setup_sr6015(hass, receiver)
+    assert entry2.runtime_data.signal_poll_enabled
+    await hass.config_entries.async_unload(entry2.entry_id)
+
+
+async def test_no_signal_poll_while_off(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    receiver.state["ZM"] = "ZMOFF"
+    entry = await setup_sr6015(hass, receiver)
+    receiver.received.clear()
+    await entry.runtime_data._poll_info()
+    await asyncio.sleep(0.1)
+    assert not any(c.startswith("SSINF") for c in receiver.received)
+    await hass.config_entries.async_unload(entry.entry_id)

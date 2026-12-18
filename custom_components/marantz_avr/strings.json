@@ -55,10 +55,12 @@
         "title": "Receiver options",
         "data": {
           "profile": "Model profile",
-          "sources": "Sources shown in the source list"
+          "sources": "Sources shown in the source list",
+          "signal_poll": "Poll signal info every 60 s"
         },
         "data_description": {
-          "profile": "Auto picks FY21 for the SR5015/SR6015/SR7015/SR8015 (paced commands, SR-series inputs and sound modes) and Original for every other model."
+          "profile": "Auto picks FY21 for the SR5015/SR6015/SR7015/SR8015 (paced commands, SR-series inputs and sound modes) and Original for every other model.",
+          "signal_poll": "Signal info (resolution, sample rate) is always re-read after an input or sound mode change. This adds a light poll every 60 s while the receiver is on."
         }
       },
       "names": {

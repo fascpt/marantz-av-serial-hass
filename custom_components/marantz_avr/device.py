@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_SIGNAL_POLL,
     CONF_SOURCE_NAMES,
     CONF_SOURCES,
     DOMAIN,
@@ -98,14 +99,15 @@ class MarantzDevice:
             # and the refresh completes in the background.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._initial_refresh.wait(), 120)
-        self._unsubs.append(
-            async_track_time_interval(
-                self.hass,
-                self._poll_info,
-                timedelta(seconds=INFO_POLL_INTERVAL),
-                cancel_on_shutdown=True,
+        if self.signal_poll_enabled:
+            self._unsubs.append(
+                async_track_time_interval(
+                    self.hass,
+                    self._poll_info,
+                    timedelta(seconds=INFO_POLL_INTERVAL),
+                    cancel_on_shutdown=True,
+                )
             )
-        )
 
     async def async_stop(self) -> None:
         """Disconnect."""
@@ -120,6 +122,13 @@ class MarantzDevice:
             self._refresh_task.cancel()
         await self.client.stop()
         await self._async_save()
+
+    @property
+    def signal_poll_enabled(self) -> bool:
+        """Return True if signal info is polled every 60 s while on."""
+        if not self.profile.info_poll_optional:
+            return True
+        return bool(self.entry.options.get(CONF_SIGNAL_POLL, True))
 
     # -- state helpers ------------------------------------------------------
 
@@ -299,7 +308,7 @@ class MarantzDevice:
                     listener()
             if update.key == "MS":
                 self._ms_changed.set()
-            if update.key in ("SI", "MS", "ZM"):
+            if update.key in self.profile.info_triggers:
                 self._schedule_info_poll()
             if update.key == "ZM":
                 # Settings may have changed while the zone was off.
@@ -401,7 +410,7 @@ class MarantzDevice:
             self._info_unsub = None
             self.hass.async_create_task(self._poll_info())
 
-        self._info_unsub = async_call_later(self.hass, 3, _run)
+        self._info_unsub = async_call_later(self.hass, self.profile.info_delay, _run)
 
     async def _poll_info(self, _now: Any = None) -> None:
         if self.client.connected and self.get("ZM") == "ON":

@@ -9,6 +9,7 @@ CONF_CONNECTION_TYPE = "connection_type"
 CONF_SERIAL_URL = "serial_url"
 CONF_SOURCES = "sources"
 CONF_SOURCE_NAMES = "source_names"
+CONF_SIGNAL_POLL = "signal_poll"
 CONF_PROFILE = "profile"
 CONF_MODEL = "model"
 
