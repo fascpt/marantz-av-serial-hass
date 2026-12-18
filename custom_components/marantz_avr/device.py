@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_MODEL,
     CONF_SIGNAL_POLL,
     CONF_SOURCE_NAMES,
     CONF_SOURCES,
@@ -144,7 +145,7 @@ class MarantzDevice:
     @property
     def model(self) -> str | None:
         """Return the model name (e.g. ``CINEMA 40``)."""
-        model = self.get("SYMO")
+        model = self.get("SYMO") or self.entry.data.get(CONF_MODEL)
         if not model:
             return None
         # SYMO includes the region suffix, e.g. "CINEMA 40USA".
