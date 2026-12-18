@@ -16,13 +16,12 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MarantzConfigEntry
-from .const import DOMAIN, SOUND_MODES, SOURCE_ALIASES, ZONE_FOLLOW_MAIN
+from .const import DOMAIN, SOUND_MODES, ZONE_FOLLOW_MAIN
 from .device import MarantzDevice
 from .entity import MarantzEntity
 from .entity_defs import MAIN, ZONE2, ZONE3, _tuner_frequency
 from .protocol import decode_volume, encode_volume
 
-MAX_VOLUME = 98.0
 ZERO_DB = 80.0
 
 ZONE_FEATURES = (
@@ -72,7 +71,6 @@ class MarantzZone(MarantzEntity, MediaPlayerEntity):
     _attr_device_class = MediaPlayerDeviceClass.RECEIVER
     _attr_supported_features = ZONE_FEATURES
     # Secondary zones only accept whole steps; the main zone accepts 0.5.
-    _attr_volume_step = 1 / MAX_VOLUME
     _volume_resolution = 1.0
 
     def __init__(self, device: MarantzDevice, zone: str, prefix: str) -> None:
@@ -97,6 +95,10 @@ class MarantzZone(MarantzEntity, MediaPlayerEntity):
         )
         self._attr_unique_id = f"{device.entry.entry_id}_{zone}"
         self._attr_name = None
+        # Slider 100% = this display value: 98 (original) or 100 (FY21, so
+        # the percentage equals the number on the receiver's display).
+        self._volume_scale = device.profile.volume_scale
+        self._attr_volume_step = self._volume_resolution / self._volume_scale
 
     # -- commands (overridden by the main zone) -----------------------------
 
@@ -129,10 +131,10 @@ class MarantzZone(MarantzEntity, MediaPlayerEntity):
 
     @property
     def volume_level(self) -> float | None:
-        """Return volume level 0..1 (maps to the 0..98 display scale)."""
+        """Return volume level 0..1 (maps to the display scale)."""
         if (volume := self._volume_abs) is None:
             return None
-        return volume / MAX_VOLUME
+        return min(volume / self._volume_scale, 1.0)
 
     @property
     def is_volume_muted(self) -> bool | None:
@@ -145,7 +147,7 @@ class MarantzZone(MarantzEntity, MediaPlayerEntity):
         code = self._device.get(self._source_key)
         if code is None:
             return None
-        return SOURCE_ALIASES.get(code, code)
+        return self._device.profile.source_aliases.get(code, code)
 
     @property
     def source(self) -> str | None:
@@ -218,13 +220,13 @@ class MarantzZone(MarantzEntity, MediaPlayerEntity):
         await self._device.async_send(self._cmd_power(False))
 
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set volume (0..1 maps to 0..98)."""
-        maximum = MAX_VOLUME
+        """Set volume (0..1 maps to the display scale, capped at MVMAX)."""
+        maximum = 98.0
         if (raw_max := self._device.get("MVMAX")) and (
             decoded := decode_volume(raw_max)
         ) is not None:
             maximum = decoded
-        target = round(volume * MAX_VOLUME / self._volume_resolution)
+        target = round(volume * self._volume_scale / self._volume_resolution)
         await self._device.async_send(
             self._cmd_volume(encode_volume(target * self._volume_resolution, maximum))
         )
@@ -252,13 +254,13 @@ class MarantzMainZone(MarantzZone):
     _attr_supported_features = (
         ZONE_FEATURES | MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
-    _attr_sound_mode_list = SOUND_MODES
-    _attr_volume_step = 0.5 / MAX_VOLUME
     _volume_resolution = 0.5
 
     def __init__(self, device: MarantzDevice) -> None:
         """Initialize the main zone."""
         super().__init__(device, MAIN, "")
+        modes = device.profile.sound_modes
+        self._attr_sound_mode_list = list(modes) if modes else SOUND_MODES
         self._power_key = "ZM"
         self._volume_key = "MV"
         self._mute_key = "MU"
@@ -286,13 +288,17 @@ class MarantzMainZone(MarantzZone):
 
     @property
     def sound_mode(self) -> str | None:
-        """Return the current surround mode."""
+        """Return the current surround mode (FY21: the app button)."""
+        if self._device.profile.sound_modes:
+            return self._device.sound_category
         return self._device.get("MS")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return extra attributes."""
         attrs = super().extra_state_attributes
+        if self._device.profile.sound_modes and (raw := self._device.get("MS")):
+            attrs["sound_mode_raw"] = raw
         if sound_mode := self._device.get("SYSMI"):
             attrs["sound_mode_display"] = sound_mode
         if audio := self._device.get("SYSDA"):
@@ -300,5 +306,14 @@ class MarantzMainZone(MarantzZone):
         return attrs
 
     async def async_select_sound_mode(self, sound_mode: str) -> None:
-        """Select a surround mode."""
+        """Select a surround mode (FY21: an app button)."""
+        if modes := self._device.profile.sound_modes:
+            if sound_mode not in modes:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_sound_mode",
+                    translation_placeholders={"mode": sound_mode},
+                )
+            await self._device.async_select_sound_category(sound_mode)
+            return
         await self._device.async_send(f"MS{sound_mode.upper()}")

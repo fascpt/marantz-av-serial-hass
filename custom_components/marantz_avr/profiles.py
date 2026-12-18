@@ -11,7 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import logging
 
-from .const import BASE_QUERIES, PROFILE_AUTO, PROFILE_FY21, PROFILE_ORIGINAL
+from .const import (
+    BASE_QUERIES,
+    OPTIONAL_SOURCES,
+    PROFILE_AUTO,
+    PROFILE_FY21,
+    PROFILE_ORIGINAL,
+    SOURCE_ALIASES,
+    SOURCES,
+)
 from .entity_defs import NUMBERS, SELECTS, SWITCHES, SettingDef
 from .protocol import Pacing
 
@@ -36,6 +44,19 @@ class Profile:
     dynamic_prefixes: tuple[str, ...] = ()
     dynamic_excluded: frozenset[str] = field(default_factory=frozenset)
     zones: bool = True
+    # Input code -> default name, in display order.
+    sources: dict[str, str] = field(default_factory=lambda: dict(SOURCES))
+    # Inputs left out of the source list unless the user picks them.
+    hidden_sources: frozenset[str] = OPTIONAL_SOURCES
+    source_aliases: dict[str, str] = field(default_factory=lambda: SOURCE_ALIASES)
+    # Source names reported by the receiver (SSFUN, network only).
+    receiver_source_names: bool = True
+    # Volume slider 100% = this display value (98 = 0..98 maps to 0..100%).
+    volume_scale: float = 98.0
+    # Sound mode list on the media player: label -> MS command.  The
+    # original profile shows raw MS values and sends MS<label>.
+    sound_modes: dict[str, str] | None = None
+    sound_mode_detail: bool = False
 
     def is_static(self, key: str) -> bool:
         """Return True for a setting created up front."""
@@ -102,6 +123,33 @@ FY21_SETTINGS: dict[str, bool] = {
     "BTTX:ONOFF": False,
 }
 
+# The SR6015's inputs as the Marantz app lists them.  AUX2 is not a separate
+# input on this model (SIAUX2 selects 8K), and there is one Game input.
+FY21_SOURCES: dict[str, str] = {
+    "SAT/CBL": "CBL/SAT",
+    "DVD": "DVD",
+    "BD": "Blu-ray",
+    "MPLAY": "Media Player",
+    "GAME": "Game",
+    "AUX1": "AUX",
+    "8K": "8K",
+    "TV": "TV Audio",
+    "CD": "CD",
+    "PHONO": "Phono",
+    "TUNER": "Tuner",
+    "NET": "HEOS Music",
+    "BT": "Bluetooth",
+}
+
+# The Marantz app's sound mode buttons (MS commands in the FY21 document).
+FY21_SOUND_MODES: dict[str, str] = {
+    "Movie": "MSMOVIE",
+    "Music": "MSMUSIC",
+    "Game": "MSGAME",
+    "Direct": "MSDIRECT",
+    "Pure Direct": "MSPURE DIRECT",
+}
+
 FY21 = Profile(
     key=PROFILE_FY21,
     pacing=Pacing(),
@@ -111,6 +159,14 @@ FY21 = Profile(
     dynamic_prefixes=("CV", "SYSMI", "SYSDA", "SSINF"),
     dynamic_excluded=frozenset({"CVTTR", "CVTTR:ONOFF"}),
     zones=False,
+    sources=FY21_SOURCES,
+    # The HEOS module is what serves these; often not wanted.
+    hidden_sources=frozenset({"NET", "BT"}),
+    source_aliases={"CBL/SAT": "SAT/CBL"},
+    receiver_source_names=False,
+    volume_scale=100.0,
+    sound_modes=FY21_SOUND_MODES,
+    sound_mode_detail=True,
 )
 
 PROFILES: dict[str, Profile] = {p.key: p for p in (ORIGINAL, FY21)}

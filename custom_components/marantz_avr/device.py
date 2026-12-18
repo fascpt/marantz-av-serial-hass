@@ -17,17 +17,17 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_SOURCE_NAMES,
     CONF_SOURCES,
     DOMAIN,
     INFO_POLL_INTERVAL,
     INFO_QUERIES,
-    OPTIONAL_SOURCES,
-    SOURCE_ALIASES,
-    SOURCES,
+    PROFILE_ORIGINAL,
 )
 from .entity_defs import SettingDef, all_queries, slugify_key
 from .profiles import Profile
 from .protocol import MULTI_RESPONSE_QUERIES, MarantzClient, MarantzError, Update
+from .sound_modes import DETAIL_BY_LABEL, MAX_STEPS, category_from_mode, detail_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +35,10 @@ STORAGE_VERSION = 1
 # Keys whose presence is persisted so entities exist even if the receiver
 # can't be queried at startup.
 _PERSISTED_PREFIXES = ("SSFUN:", "SSSOD:")
+# Persisted (not a receiver key): the FY21 sound mode button last picked.
+_CATEGORY_KEY = "_sound_category"
+# How long to wait for the reported mode to change after one MSRIGHT.
+_STEP_TIMEOUT = 3.0
 
 
 class MarantzDevice:
@@ -66,6 +70,7 @@ class MarantzDevice:
         self._info_unsub: CALLBACK_TYPE | None = None
         self._full_refresh_unsub: CALLBACK_TYPE | None = None
         self._main_power: str | None = None
+        self._ms_changed = asyncio.Event()
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -75,7 +80,8 @@ class MarantzDevice:
         self.known_keys = set(data.get("known_keys", []))
         self._persisted = dict(data.get("persisted", {}))
         for key, value in self._persisted.items():
-            self.client.state.setdefault(key, value)
+            if not key.startswith("_"):
+                self.client.state.setdefault(key, value)
 
     async def async_start(self) -> None:
         """Connect and run the initial refresh."""
@@ -151,32 +157,91 @@ class MarantzDevice:
     # -- sources ------------------------------------------------------------
 
     def source_name(self, code: str) -> str:
-        """Return the display name for a source code."""
-        code = SOURCE_ALIASES.get(code, code)
-        if name := self.get(f"SSFUN:{code}"):
+        """Return the display name for a source code.
+
+        A name set in the options wins; then the name the receiver reports
+        (network only); then the default.
+        """
+        code = self.profile.source_aliases.get(code, code)
+        if override := (self.entry.options.get(CONF_SOURCE_NAMES) or {}).get(code):
+            return str(override)
+        if self.profile.receiver_source_names and (name := self.get(f"SSFUN:{code}")):
             return name
-        return SOURCES.get(code, code)
+        return self.profile.sources.get(code, code)
 
     def default_sources(self) -> list[str]:
         """Return the source codes enabled by default."""
-        if any(key.startswith("SSSOD:") for key in self.client.state):
-            used = [
+        sources = self.profile.sources
+        hidden = self.profile.hidden_sources
+        if self.profile.receiver_source_names and any(
+            key.startswith("SSSOD:") for key in self.client.state
+        ):
+            return [
                 code
-                for code in SOURCES
+                for code in sources
                 if self.get(f"SSSOD:{code}") in (None, "USE")
-                and (code not in OPTIONAL_SOURCES or self.get(f"SSSOD:{code}"))
+                and (code not in hidden or self.get(f"SSSOD:{code}"))
             ]
-            return used
-        if self.model == "AV 10":
-            return list(SOURCES)
-        return [code for code in SOURCES if code not in OPTIONAL_SOURCES]
+        if self.profile.key == PROFILE_ORIGINAL and self.model == "AV 10":
+            return list(sources)
+        return [code for code in sources if code not in hidden]
 
     def enabled_sources(self) -> list[str]:
         """Return the source codes selected by the user (or the defaults)."""
         selected = self.entry.options.get(CONF_SOURCES)
         if selected:
-            return [code for code in SOURCES if code in selected]
+            return [code for code in self.profile.sources if code in selected]
         return self.default_sources()
+
+    # -- sound modes ----------------------------------------------------------
+
+    @property
+    def sound_category(self) -> str | None:
+        """Return the active app button (Movie, Music, Game, Direct ...).
+
+        The protocol reports the active mode, not the button, so this is
+        the button last picked here unless the mode itself names one.
+        """
+        raw = self.get("MS")
+        if category := category_from_mode(raw):
+            return category
+        last = self._persisted.get(_CATEGORY_KEY)
+        if last in ("Direct", "Pure Direct"):
+            # Those are modes of their own; anything else means it changed.
+            return None
+        return last
+
+    async def async_select_sound_category(self, category: str) -> None:
+        """Select an app button (FY21)."""
+        command = (self.profile.sound_modes or {})[category]
+        self._persisted[_CATEGORY_KEY] = category
+        self._schedule_save()
+        await self.async_send(command)
+
+    async def async_select_sound_detail(self, label: str) -> None:
+        """Select a mode inside the current button, stepping if needed."""
+        mode = DETAIL_BY_LABEL[label]
+        if mode.command is not None:
+            await self.async_send(mode.command)
+            return
+        start = self.get("MS")
+        for _ in range(MAX_STEPS):
+            self._ms_changed.clear()
+            await self.async_send("MSRIGHT")
+            try:
+                await asyncio.wait_for(self._ms_changed.wait(), _STEP_TIMEOUT)
+            except TimeoutError:
+                break  # the mode did not change: nothing else to step to
+            raw = self.get("MS")
+            if detail_label(raw) == label:
+                return
+            if raw == start:
+                break  # back where we started
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="sound_mode_unavailable",
+            translation_placeholders={"mode": label},
+        )
 
     # -- commands -----------------------------------------------------------
 
@@ -232,6 +297,8 @@ class MarantzDevice:
                 if id(listener) not in notified:
                     notified.add(id(listener))
                     listener()
+            if update.key == "MS":
+                self._ms_changed.set()
             if update.key in ("SI", "MS", "ZM"):
                 self._schedule_info_poll()
             if update.key == "ZM":

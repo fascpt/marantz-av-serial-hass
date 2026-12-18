@@ -19,12 +19,17 @@ import voluptuous as vol
 from .const import (
     CONF_CONNECTION_TYPE,
     CONF_MODEL,
+    CONF_PROFILE,
     CONF_SERIAL_URL,
+    CONF_SOURCE_NAMES,
     CONF_SOURCES,
     CONNECTION_NETWORK,
     CONNECTION_SERIAL,
     DEFAULT_NETWORK_PORT,
     DOMAIN,
+    PROFILE_AUTO,
+    PROFILE_FY21,
+    PROFILE_ORIGINAL,
     SOURCES,
 )
 from .protocol import (
@@ -206,20 +211,27 @@ class MarantzConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class MarantzOptionsFlow(OptionsFlow):
-    """Options: which input sources to show."""
+    """Options: model profile, which inputs to show and their names."""
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._options: dict[str, Any] = {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the options."""
+        """Pick the profile and the inputs shown in the source list."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            self._options = {**self.config_entry.options, **user_input}
+            return await self.async_step_names()
 
         device = getattr(self.config_entry, "runtime_data", None)
         if device is not None:
+            sources = dict(device.profile.sources)
             default = device.enabled_sources()
-            names = {code: device.source_name(code) for code in SOURCES}
+            names = {code: device.source_name(code) for code in sources}
         else:
+            sources = dict(SOURCES)
             default = list(SOURCES)
             names = dict(SOURCES)
         options = [
@@ -227,16 +239,49 @@ class MarantzOptionsFlow(OptionsFlow):
                 value=code,
                 label=names[code] if names[code] == code else f"{names[code]} ({code})",
             )
-            for code in SOURCES
+            for code in sources
         ]
+        current = self.config_entry.options
+        selected = [c for c in current.get(CONF_SOURCES, default) if c in sources]
         schema = vol.Schema(
             {
                 vol.Required(
-                    CONF_SOURCES,
-                    default=self.config_entry.options.get(CONF_SOURCES, default),
+                    CONF_PROFILE, default=current.get(CONF_PROFILE, PROFILE_AUTO)
                 ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[PROFILE_AUTO, PROFILE_FY21, PROFILE_ORIGINAL],
+                        translation_key=CONF_PROFILE,
+                    )
+                ),
+                vol.Required(CONF_SOURCES, default=selected): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=options, multiple=True)
                 ),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_names(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Name the selected inputs (blank keeps the default name)."""
+        selected: list[str] = self._options.get(CONF_SOURCES, [])
+        if user_input is not None:
+            names = {
+                code: name.strip()
+                for code, name in user_input.items()
+                if code in selected and isinstance(name, str) and name.strip()
+            }
+            return self.async_create_entry(
+                data={**self._options, CONF_SOURCE_NAMES: names}
+            )
+
+        current = self.config_entry.options.get(CONF_SOURCE_NAMES) or {}
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    code, description={"suggested_value": current.get(code, "")}
+                ): str
+                for code in selected
+            }
+        )
+        return self.async_show_form(step_id="names", data_schema=schema)

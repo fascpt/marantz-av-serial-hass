@@ -259,6 +259,8 @@ class FakeReceiver:
         if command.startswith("SI"):
             self.state["SI"] = command
             return [command]
+        if command.startswith("MSSMART"):
+            return []  # not supported by the CINEMA 40 capture
         if command.startswith("MS") and command not in ("MS?",):
             self.state["MS"] = command
             return [command]

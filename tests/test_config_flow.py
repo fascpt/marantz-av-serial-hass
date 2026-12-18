@@ -11,11 +11,14 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.marantz_avr.const import (
     CONF_CONNECTION_TYPE,
     CONF_MODEL,
+    CONF_PROFILE,
     CONF_SERIAL_URL,
+    CONF_SOURCE_NAMES,
     CONF_SOURCES,
     CONNECTION_NETWORK,
     CONNECTION_SERIAL,
     DOMAIN,
+    PROFILE_AUTO,
 )
 
 from .fake_receiver import FakeReceiver
@@ -150,10 +153,17 @@ async def test_options_flow(hass: HomeAssistant, receiver: FakeReceiver) -> None
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SOURCES: ["CD", "NET"]}
+        result["flow_id"], {CONF_PROFILE: PROFILE_AUTO, CONF_SOURCES: ["CD", "NET"]}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "names"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"NET": "  Streamer ", "CD": ""}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_SOURCE_NAMES] == {"NET": "Streamer"}
     await hass.async_block_till_done()
     state = hass.states.get("media_player.mock_title")
-    assert state.attributes["source_list"] == ["CD", "HEOS Music"]
+    # Renames work on the original profile too, over the receiver's names.
+    assert state.attributes["source_list"] == ["CD", "Streamer"]
     await hass.config_entries.async_unload(entry.entry_id)

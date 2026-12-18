@@ -179,3 +179,25 @@ async def test_client_respects_command_spacing(
         assert receiver.received[-3:] == ["PSBAS 51", "PSBAS 52", "PSBAS 53"]
     finally:
         await client.stop()
+
+
+@pytest.mark.parametrize(
+    ("raw", "label"),
+    [
+        ("STEREO", "Stereo"),
+        ("MCH STEREO", "Multi Ch Stereo"),
+        ("DOLBY ATMOS", "Dolby Audio"),
+        ("DOLBY AUDIO-TRUEHD+DSUR", "Dolby Surround"),
+        ("DOLBY AUDIO-DD+ +NERUAL:X", "DTS Neural:X"),
+        ("NEURAL:X", "DTS Neural:X"),
+        ("DTS:X+VIRTUAL:X", "DTS Virtual:X"),
+        ("DTS HD MSTR", "DTS"),
+        ("VIRTUAL", "Virtual"),
+        ("MULTI CH IN", None),
+        (None, None),
+    ],
+)
+def test_detail_label(raw: str | None, label: str | None) -> None:
+    from custom_components.marantz_avr.sound_modes import detail_label
+
+    assert detail_label(raw) == label

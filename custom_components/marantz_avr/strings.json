@@ -52,10 +52,18 @@
   "options": {
     "step": {
       "init": {
-        "title": "Input sources",
+        "title": "Receiver options",
         "data": {
+          "profile": "Model profile",
           "sources": "Sources shown in the source list"
+        },
+        "data_description": {
+          "profile": "Auto picks FY21 for the SR5015/SR6015/SR7015/SR8015 (paced commands, SR-series inputs and sound modes) and Original for every other model."
         }
+      },
+      "names": {
+        "title": "Input names",
+        "description": "Name each input as you like (for example \"Apple TV\"). Leave a field blank to keep the default name."
       }
     }
   },
@@ -68,6 +76,21 @@
     },
     "invalid_source": {
       "message": "Unknown source: {source}"
+    },
+    "invalid_sound_mode": {
+      "message": "Unknown sound mode: {mode}"
+    },
+    "sound_mode_unavailable": {
+      "message": "{mode} is not available for the current input signal."
+    }
+  },
+  "selector": {
+    "profile": {
+      "options": {
+        "auto": "Auto (from the model name)",
+        "fy21": "FY21 (SR5015/SR6015/SR7015/SR8015)",
+        "original": "Original"
+      }
     }
   }
 }
