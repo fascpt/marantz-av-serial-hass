@@ -38,7 +38,7 @@ STORAGE_VERSION = 1
 # can't be queried at startup.
 _PERSISTED_PREFIXES = ("SSFUN:", "SSSOD:")
 # Persisted (not a receiver key): the FY21 sound mode button last picked.
-_CATEGORY_KEY = "_sound_category"
+_CATEGORY_KEY = SOUND_CATEGORY_KEY = "_sound_category"
 # How long to wait for the reported mode to change after one MSRIGHT.
 _STEP_TIMEOUT = 3.0
 
@@ -207,7 +207,7 @@ class MarantzDevice:
 
     @property
     def sound_category(self) -> str | None:
-        """Return the active app button (Movie, Music, Game, Direct ...).
+        """Return the active app button (Movie, Music, Game or Pure).
 
         The protocol reports the active mode, not the button, so this is
         the button last picked here unless the mode itself names one.
@@ -216,8 +216,8 @@ class MarantzDevice:
         if category := category_from_mode(raw):
             return category
         last = self._persisted.get(_CATEGORY_KEY)
-        if last in ("Direct", "Pure Direct"):
-            # Those are modes of their own; anything else means it changed.
+        if last == "Pure":
+            # Pure is only Direct or Pure Direct; anything else means a change.
             return None
         return last
 
@@ -226,6 +226,8 @@ class MarantzDevice:
         command = (self.profile.sound_modes or {})[category]
         self._persisted[_CATEGORY_KEY] = category
         self._schedule_save()
+        for listener in list(self._key_listeners.get(SOUND_CATEGORY_KEY, ())):
+            listener()
         await self.async_send(command)
 
     async def async_select_sound_detail(self, label: str) -> None:

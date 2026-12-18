@@ -176,8 +176,7 @@ async def test_sound_mode_buttons(hass: HomeAssistant, receiver: FakeReceiver) -
         "Movie",
         "Music",
         "Game",
-        "Direct",
-        "Pure Direct",
+        "Pure",
     ]
     assert state.attributes["sound_mode_raw"] == "MCH STEREO"
     await _call(
@@ -286,4 +285,66 @@ async def test_no_signal_poll_while_off(
     await entry.runtime_data._poll_info()
     await asyncio.sleep(0.1)
     assert not any(c.startswith("SSINF") for c in receiver.received)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -> None:
+    receiver.state["MS"] = "MSDOLBY AUDIO-TRUEHD+DSUR"
+    entry = await setup_sr6015(hass, receiver)
+    surround = hass.states.get("sensor.marantz_sr6015_surround_mode")
+    signal = hass.states.get("sensor.marantz_sr6015_audio_input_signal")
+    mode = "select.marantz_sr6015_sound_mode"
+    detail = "select.marantz_sr6015_sound_mode_detail"
+    # The fake sends SYSMI/SYSDA (as a CINEMA 40 does); those win.
+    assert surround.state == "Multi Ch Stereo"
+    assert surround.attributes["source_key"] == "SYSMI"
+    assert signal.state == "PCM"
+    assert hass.states.get(mode).attributes["options"] == [
+        "Movie",
+        "Music",
+        "Game",
+        "Pure",
+    ]
+    assert hass.states.get(detail).state == "Dolby Surround"
+    await _call(hass, "select", "select_option", entity_id=mode, option="Movie")
+    await _sent(receiver, "MSMOVIE")
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Movie"
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "Movie"
+    await _call(hass, "select", "select_option", entity_id=mode, option="Pure")
+    await _sent(receiver, "MSDIRECT")
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Pure"
+    assert hass.states.get(detail).state == "Direct"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_sensors_fall_back_to_raw_values(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    receiver.state["MS"] = "MSDOLBY ATMOS"
+    receiver.state["SSINFAISSIG"] = "SSINFAISSIG 20"
+    original = receiver.respond
+
+    def respond(command: str) -> list[str]:
+        if command == "SSINFAISSIG ?":
+            return [receiver.state["SSINFAISSIG"]]
+        # Without SYSMI/SYSDA, as the FY21 document suggests.
+        return [
+            line
+            for line in original(command)
+            if not line.startswith(("SYSMI", "SYSDA"))
+        ]
+
+    receiver.respond = respond
+    entry = await setup_sr6015(hass, receiver)
+    await entry.runtime_data._poll_info()
+    await _sent(receiver, "SSINFAISSIG ?")
+    await asyncio.sleep(0.1)
+    surround = hass.states.get("sensor.marantz_sr6015_surround_mode")
+    assert surround.state == "DOLBY ATMOS"
+    assert surround.attributes["source_key"] == "MS"
+    signal = hass.states.get("sensor.marantz_sr6015_audio_input_signal")
+    assert signal.state == "20"
+    assert signal.attributes["source_key"] == "SSINFAISSIG"
     await hass.config_entries.async_unload(entry.entry_id)

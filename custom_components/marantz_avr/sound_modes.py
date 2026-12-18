@@ -21,6 +21,8 @@ class DetailMode:
 
 
 DETAIL_MODES: tuple[DetailMode, ...] = (
+    DetailMode("Direct", "MSDIRECT"),
+    DetailMode("Pure Direct", "MSPURE DIRECT"),
     DetailMode("Auto", "MSAUTO"),
     DetailMode("Stereo", "MSSTEREO"),
     DetailMode("Multi Ch Stereo", "MSMCH STEREO"),
@@ -41,8 +43,8 @@ _CATEGORY_MODES = {
     "MOVIE": "Movie",
     "MUSIC": "Music",
     "GAME": "Game",
-    "DIRECT": "Direct",
-    "PURE DIRECT": "Pure Direct",
+    "DIRECT": "Pure",
+    "PURE DIRECT": "Pure",
 }
 
 
@@ -58,6 +60,8 @@ def detail_label(raw: str | None) -> str | None:
     if "VIRTUAL:X" in raw:
         return "DTS Virtual:X"
     exact = {
+        "DIRECT": "Direct",
+        "PURE DIRECT": "Pure Direct",
         "AUTO": "Auto",
         "STEREO": "Stereo",
         "MCH STEREO": "Multi Ch Stereo",

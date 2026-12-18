@@ -147,12 +147,13 @@ FY21_SOURCES: dict[str, str] = {
 }
 
 # The Marantz app's sound mode buttons (MS commands in the FY21 document).
+# Pure starts at Direct; Direct and Pure Direct are then picked in the
+# sound mode detail.
 FY21_SOUND_MODES: dict[str, str] = {
     "Movie": "MSMOVIE",
     "Music": "MSMUSIC",
     "Game": "MSGAME",
-    "Direct": "MSDIRECT",
-    "Pure Direct": "MSPURE DIRECT",
+    "Pure": "MSDIRECT",
 }
 
 FY21 = Profile(
@@ -161,8 +162,10 @@ FY21 = Profile(
     base_queries=("PW?", "ZM?", "MV?", "MU?", "SI?", "MS?", "CV?"),
     static_settings=FY21_SETTINGS,
     # Channel levels come from CV?, signal sensors from MS?/SSINF.
-    dynamic_prefixes=("CV", "SYSMI", "SYSDA", "SSINF"),
-    dynamic_excluded=frozenset({"CVTTR", "CVTTR:ONOFF"}),
+    # SYSMI/SYSDA (if the receiver sends them) feed the FY21 surround mode
+    # and audio input signal sensors instead of sensors of their own.
+    dynamic_prefixes=("CV", "SSINF"),
+    dynamic_excluded=frozenset({"CVTTR", "CVTTR:ONOFF", "SSINFAISSIG"}),
     zones=False,
     sources=FY21_SOURCES,
     # The HEOS module is what serves these; often not wanted.

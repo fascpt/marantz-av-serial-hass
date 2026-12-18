@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MarantzConfigEntry
 from .const import DOMAIN, SOUND_MODES, ZONE_FOLLOW_MAIN
-from .device import MarantzDevice
+from .device import SOUND_CATEGORY_KEY, MarantzDevice
 from .entity import MarantzEntity
 from .entity_defs import MAIN, ZONE2, ZONE3, _tuner_frequency
 from .protocol import decode_volume, encode_volume
@@ -265,7 +265,18 @@ class MarantzMainZone(MarantzZone):
         self._volume_key = "MV"
         self._mute_key = "MU"
         self._source_key = "SI"
-        self._keys = ("ZM", "MV", "MU", "SI", "MS", "MVMAX", "TFAN", "SYSMI", "SYSDA")
+        self._keys = (
+            "ZM",
+            "MV",
+            "MU",
+            "SI",
+            "MS",
+            "MVMAX",
+            "TFAN",
+            "SYSMI",
+            "SYSDA",
+            SOUND_CATEGORY_KEY,
+        )
 
     def _cmd_power(self, on: bool) -> str:
         return "ZMON" if on else "ZMOFF"
