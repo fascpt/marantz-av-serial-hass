@@ -233,10 +233,14 @@ async def test_detail_reached_by_stepping(
     entry = await setup_sr6015(hass, receiver)
     detail = "select.marantz_sr6015_sound_mode"
     await _call(
-        hass, "select", "select_option", entity_id=detail, option="Dolby Surround"
+        hass,
+        "select",
+        "select_option",
+        entity_id=detail,
+        option="Dolby Atmos / Dolby Surround",
     )
     assert receiver.received.count("MSRIGHT") == 2
-    assert hass.states.get(detail).state == "Dolby Surround"
+    assert hass.states.get(detail).state == "Dolby Atmos / Dolby Surround"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -317,7 +321,7 @@ async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -
     assert surround.attributes["source_key"] == "SYSMI"
     assert signal.state == "PCM"
     assert hass.states.get(mode).attributes["options"] == SOUND_MODE_LIST
-    assert hass.states.get(mode).state == "Dolby Surround"
+    assert hass.states.get(mode).state == "Dolby Atmos / Dolby Surround"
     # Pressing Movie is never echoed: the select keeps showing what the
     # receiver reports, and follows its next report.
     await _call(hass, "button", "press", entity_id="button.marantz_sr6015_movie")
@@ -354,7 +358,9 @@ async def test_sensors_fall_back_to_raw_values(
     await asyncio.sleep(0.1)
     surround = hass.states.get("sensor.marantz_sr6015_surround_mode")
     assert surround.state == "DOLBY ATMOS"
-    assert hass.states.get(MAIN).attributes["sound_mode"] == "Dolby Atmos"
+    assert (
+        hass.states.get(MAIN).attributes["sound_mode"] == "Dolby Atmos / Dolby Surround"
+    )
     assert surround.attributes["source_key"] == "MS"
     signal = hass.states.get("sensor.marantz_sr6015_audio_input_signal")
     assert signal.state == "20"
@@ -425,14 +431,19 @@ async def test_retired_detail_select_removed(
 async def test_hidden_sound_modes(hass: HomeAssistant, receiver: FakeReceiver) -> None:
     receiver.state["MS"] = "MSSTEREO"
     entry = await setup_sr6015(
-        hass, receiver, options={"sound_modes": ["Stereo", "Dolby Surround"]}
+        hass,
+        receiver,
+        options={"sound_modes": ["Stereo", "Dolby Atmos / Dolby Surround"]},
     )
     mode = "select.marantz_sr6015_sound_mode"
     assert hass.states.get(MAIN).attributes["sound_mode_list"] == [
-        "Dolby Surround",
+        "Dolby Atmos / Dolby Surround",
         "Stereo",
     ]
-    assert hass.states.get(mode).attributes["options"] == ["Dolby Surround", "Stereo"]
+    assert hass.states.get(mode).attributes["options"] == [
+        "Dolby Atmos / Dolby Surround",
+        "Stereo",
+    ]
     # The receiver switches to a hidden mode: it still shows as current.
     await receiver.push("MSMCH STEREO")
     await asyncio.sleep(0.1)

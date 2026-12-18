@@ -8,7 +8,7 @@ one list (with the buttons in it too), and its state always comes from the
 receiver.
 
 The FY21 protocol can set only some surround modes directly; the rest
-(Dolby Atmos, Dolby Surround, DTS Neural:X, DTS Virtual:X and their
+(Dolby Atmos / Dolby Surround, DTS Neural:X, DTS Virtual:X and their
 combined forms) are
 only reported, and are reached by stepping with ``MSRIGHT`` as the remote's
 arrow key does.
@@ -17,6 +17,9 @@ arrow key does.
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+# The app shows the Dolby Atmos and Dolby Surround upmixer as one choice.
+DOLBY_ATMOS_DSUR = "Dolby Atmos / Dolby Surround"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,9 +38,9 @@ DETAIL_MODES: tuple[DetailMode, ...] = (
     DetailMode("Multi Ch Stereo", "MSMCH STEREO"),
     DetailMode("Virtual", "MSVIRTUAL"),
     DetailMode("Dolby Audio", "MSDOLBY DIGITAL"),
-    # Reported (MSDOLBY ATMOS) for an Atmos signal; there is no command.
-    DetailMode("Dolby Atmos", None),
-    DetailMode("Dolby Surround", None),
+    # One entry, as in the app: MSDOLBY ATMOS for an Atmos signal, the
+    # Dolby Surround upmixer (…+DSUR) otherwise.  There is no command.
+    DetailMode(DOLBY_ATMOS_DSUR, None),
     DetailMode("DTS", "MSDTS SURROUND"),
     DetailMode("DTS Neural:X", None),
     DetailMode("DTS Virtual:X", None),
@@ -74,10 +77,8 @@ def detail_label(raw: str | None) -> str | None:
     if not raw:
         return None
     raw = raw.strip().upper()
-    if "ATMOS" in raw:
-        return "Dolby Atmos"
-    if "DSUR" in raw:
-        return "Dolby Surround"
+    if "ATMOS" in raw or "DSUR" in raw:
+        return DOLBY_ATMOS_DSUR
     if "NEURAL:X" in raw or "NERUAL:X" in raw:  # sic, in the FY21 document
         return "DTS Neural:X"
     if "VIRTUAL:X" in raw:
