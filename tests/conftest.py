@@ -31,3 +31,24 @@ def fast_command_interval(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(protocol, "COMMAND_INTERVAL", 0.002)
     monkeypatch.setattr(protocol, "POWER_ON_DELAY", 0.01)
+
+
+@pytest.fixture(autouse=True)
+def fast_pacing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Speed up the FY21 profile's paced timing in integration tests."""
+    from dataclasses import replace
+
+    from custom_components.marantz_avr import profiles
+    from custom_components.marantz_avr.protocol import Pacing
+
+    fast = replace(
+        profiles.FY21,
+        pacing=Pacing(
+            gap=0.002,
+            query_timeout=0.05,
+            multi_response_delay=0.01,
+            power_on_delay=0.02,
+        ),
+    )
+    monkeypatch.setattr(profiles, "FY21", fast)
+    monkeypatch.setitem(profiles.PROFILES, fast.key, fast)

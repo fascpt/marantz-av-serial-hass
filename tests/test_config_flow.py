@@ -10,6 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.marantz_avr.const import (
     CONF_CONNECTION_TYPE,
+    CONF_MODEL,
     CONF_SERIAL_URL,
     CONF_SOURCES,
     CONNECTION_NETWORK,
@@ -38,6 +39,7 @@ async def test_network_flow(hass: HomeAssistant, receiver: FakeReceiver) -> None
         CONF_CONNECTION_TYPE: CONNECTION_NETWORK,
         CONF_HOST: "127.0.0.1",
         CONF_PORT: receiver.port,
+        CONF_MODEL: "CINEMA 40USA",
     }
     await hass.async_block_till_done()
 
@@ -72,6 +74,7 @@ async def test_serial_flow(hass: HomeAssistant, receiver: FakeReceiver) -> None:
     assert result["data"] == {
         CONF_CONNECTION_TYPE: CONNECTION_SERIAL,
         CONF_SERIAL_URL: url,
+        CONF_MODEL: "CINEMA 40USA",
     }
     await hass.async_block_till_done()
     for entry in hass.config_entries.async_entries(DOMAIN):
@@ -121,7 +124,11 @@ async def test_reconfigure(hass: HomeAssistant, receiver: FakeReceiver) -> None:
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.data == {CONF_CONNECTION_TYPE: CONNECTION_SERIAL, CONF_SERIAL_URL: url}
+    assert entry.data == {
+        CONF_CONNECTION_TYPE: CONNECTION_SERIAL,
+        CONF_SERIAL_URL: url,
+        CONF_MODEL: "CINEMA 40USA",
+    }
     assert entry.unique_id == f"serial:{url}"
     await hass.async_block_till_done()
     await hass.config_entries.async_unload(entry.entry_id)

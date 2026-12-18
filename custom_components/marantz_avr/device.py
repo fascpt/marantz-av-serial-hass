@@ -26,7 +26,8 @@ from .const import (
     SOURCES,
 )
 from .entity_defs import all_queries
-from .protocol import MarantzClient, Update
+from .profiles import Profile
+from .protocol import MULTI_RESPONSE_QUERIES, MarantzClient, MarantzError, Update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,12 +41,17 @@ class MarantzDevice:
     """Owns the client, the persisted capabilities and dispatching."""
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, client: MarantzClient
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        client: MarantzClient,
+        profile: Profile,
     ) -> None:
         """Initialize."""
         self.hass = hass
         self.entry = entry
         self.client = client
+        self.profile = profile
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
@@ -253,16 +259,40 @@ class MarantzDevice:
             self.hass, self._async_full_refresh(), "marantz_avr refresh"
         )
 
+    def refresh_queries(self) -> list[str]:
+        """Return the queries that make up a full status refresh."""
+        return list(dict.fromkeys([*BASE_QUERIES, *all_queries(), *INFO_QUERIES]))
+
     async def _async_full_refresh(self) -> None:
-        queries = list(dict.fromkeys([*BASE_QUERIES, *all_queries(), *INFO_QUERIES]))
-        await self.client.query(queries)
-        try:
-            await asyncio.wait_for(self.client.drain(), 120)
-            await asyncio.sleep(0.5)  # responses arrive within 200 ms
-        except TimeoutError:
-            _LOGGER.debug("Status refresh did not complete")
+        queries = self.refresh_queries()
+        if self.client.paced:
+            await self._async_paced_refresh(queries)
+        else:
+            await self.client.query(queries)
+            try:
+                await asyncio.wait_for(self.client.drain(), 120)
+                await asyncio.sleep(0.5)  # responses arrive within 200 ms
+            except TimeoutError:
+                _LOGGER.debug("Status refresh did not complete")
         self._initial_refresh.set()
         await self._async_save()
+
+    async def _async_paced_refresh(self, queries: list[str]) -> None:
+        """Query one at a time, as the denon-rs232 library does.
+
+        A receiver in standby answers only some queries and every unanswered
+        one costs a full timeout, so in standby the refresh stops at the
+        first query that gets no reply.
+        """
+        for query in queries:
+            try:
+                reply = await self.client.ask(query)
+            except MarantzError:
+                return
+            standby = self.get("ZM") != "ON"
+            if reply is None and standby and query not in MULTI_RESPONSE_QUERIES:
+                _LOGGER.debug("No reply to %s in standby; refresh stopped", query)
+                return
 
     @callback
     def _schedule_full_refresh(self) -> None:

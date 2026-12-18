@@ -8,6 +8,12 @@ MANUFACTURER = "Marantz"
 CONF_CONNECTION_TYPE = "connection_type"
 CONF_SERIAL_URL = "serial_url"
 CONF_SOURCES = "sources"
+CONF_PROFILE = "profile"
+CONF_MODEL = "model"
+
+PROFILE_AUTO = "auto"
+PROFILE_FY21 = "fy21"
+PROFILE_ORIGINAL = "original"
 
 CONNECTION_NETWORK = "network"
 CONNECTION_SERIAL = "serial"

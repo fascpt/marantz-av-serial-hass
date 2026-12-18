@@ -18,6 +18,7 @@ import voluptuous as vol
 
 from .const import (
     CONF_CONNECTION_TYPE,
+    CONF_MODEL,
     CONF_SERIAL_URL,
     CONF_SOURCES,
     CONNECTION_NETWORK,
@@ -26,7 +27,14 @@ from .const import (
     DOMAIN,
     SOURCES,
 )
-from .protocol import MarantzClient, MarantzError, Opener, serial_opener, tcp_opener
+from .protocol import (
+    MarantzClient,
+    MarantzError,
+    Opener,
+    Pacing,
+    serial_opener,
+    tcp_opener,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,7 +55,8 @@ class CannotConnect(Exception):
 
 async def validate_connection(opener: Opener) -> dict[str, str | None]:
     """Connect, check the receiver answers and return model information."""
-    client = MarantzClient(opener, heartbeat_interval=3600)
+    # Paced for every model: setup sends only a few commands.
+    client = MarantzClient(opener, pacing=Pacing(), heartbeat_interval=3600)
     try:
         await client.start(timeout=15)
     except (MarantzError, OSError, ValueError) as err:
@@ -156,7 +165,11 @@ class MarantzConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                data = {CONF_CONNECTION_TYPE: connection_type, **user_input}
+                data = {
+                    CONF_CONNECTION_TYPE: connection_type,
+                    **user_input,
+                    CONF_MODEL: info["model"],
+                }
                 if reconfigure:
                     return self.async_update_reload_and_abort(
                         self._get_reconfigure_entry(),
