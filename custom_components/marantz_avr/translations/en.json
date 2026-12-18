@@ -101,10 +101,10 @@
     "input_sound_modes": {
       "options": {
         "none": "Don't change",
-        "Movie": "Movie",
-        "Music": "Music",
-        "Game": "Game",
-        "Pure": "Pure"
+        "movie": "Movie",
+        "music": "Music",
+        "game": "Game",
+        "pure": "Pure"
       }
     }
   }
