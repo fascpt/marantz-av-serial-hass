@@ -224,11 +224,17 @@ class MarantzDevice:
     async def async_select_sound_category(self, category: str) -> None:
         """Select an app button (FY21)."""
         command = (self.profile.sound_modes or {})[category]
+        self._remember_category(category)
+        await self.async_send(command)
+
+    @callback
+    def _remember_category(self, category: str) -> None:
+        if self._persisted.get(_CATEGORY_KEY) == category:
+            return
         self._persisted[_CATEGORY_KEY] = category
         self._schedule_save()
         for listener in list(self._key_listeners.get(SOUND_CATEGORY_KEY, ())):
             listener()
-        await self.async_send(command)
 
     async def async_select_sound_detail(self, label: str) -> None:
         """Select a mode inside the current button, stepping if needed."""
@@ -311,6 +317,10 @@ class MarantzDevice:
                     listener()
             if update.key == "MS":
                 self._ms_changed.set()
+                if (category := category_from_mode(update.value)) is not None:
+                    # The receiver named the button (e.g. MSMOVIE after a
+                    # press on the remote or app): remember it.
+                    self._remember_category(category)
             if update.key in self.profile.info_triggers:
                 self._schedule_info_poll()
             if update.key == "ZM":

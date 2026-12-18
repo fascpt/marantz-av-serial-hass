@@ -348,3 +348,18 @@ async def test_sensors_fall_back_to_raw_values(
     assert signal.state == "20"
     assert signal.attributes["source_key"] == "SSINFAISSIG"
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_button_follows_receiver_events(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    # Pressed on the remote: the receiver names the button, then the mode.
+    await receiver.push("MSGAME")
+    await receiver.push("MSDOLBY AUDIO-DSUR")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Game"
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "Game"
+    await hass.config_entries.async_unload(entry.entry_id)
