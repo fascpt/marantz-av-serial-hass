@@ -37,6 +37,9 @@ POWER_ON_COMMANDS = frozenset({"PWON", "ZMON", "Z2ON", "Z3ON"})
 MULTI_RESPONSE_QUERIES = frozenset(
     {
         "CV?",
+        # An SR6015 answers MS? with MS, PSDRC, PSLFE, PSBAS, PSTRE,
+        # PSTONE CTRL and SYSMI lines (seen live, 18 Dec 2026).
+        "MS?",
         "Z2?",
         "Z3?",
         "Z2CV?",
@@ -445,6 +448,8 @@ class MarantzClient:
         self._max_reconnect_interval = max_reconnect_interval
 
         self.state: dict[str, str] = {}
+        # Monotonic time each key was last reported, changed or not.
+        self.last_seen: dict[str, float] = {}
         self._update_callbacks: list[UpdateCallback] = []
         self._connection_callbacks: list[ConnectionCallback] = []
         self._connect_callbacks: list[Callable[[], Awaitable[None]]] = []
@@ -724,7 +729,9 @@ class MarantzClient:
         if not updates:
             return
         changed = []
+        now = time.monotonic()
         for update in updates:
+            self.last_seen[update.key] = now
             if self.state.get(update.key) != update.value:
                 self.state[update.key] = update.value
                 changed.append(update)

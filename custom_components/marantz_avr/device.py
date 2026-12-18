@@ -7,6 +7,7 @@ from collections.abc import Callable
 import contextlib
 from datetime import timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -360,6 +361,13 @@ class MarantzDevice:
         ]
         return list(dict.fromkeys([*profile.base_queries, *settings, *INFO_QUERIES]))
 
+    def _keys_by_query(self) -> dict[str, list[str]]:
+        """Return the state keys each setting query reports."""
+        keys: dict[str, list[str]] = {}
+        for definition in self.profile.static_definitions():
+            keys.setdefault(definition.query, []).append(definition.key)
+        return keys
+
     def _setting_enabled(self, definition: SettingDef) -> bool:
         """Return True if a setting's entity is enabled (or will be)."""
         registry = er.async_get(self.hass)
@@ -391,7 +399,16 @@ class MarantzDevice:
         one costs a full timeout, so in standby the refresh stops at the
         first query that gets no reply.
         """
+        started = time.monotonic()
+        keys_for = self._keys_by_query()
         for query in queries:
+            keys = keys_for.get(query)
+            if keys and all(
+                self.client.last_seen.get(key, 0.0) >= started for key in keys
+            ):
+                # Already reported during this refresh (e.g. PSBAS with MS?).
+                _LOGGER.debug("Skipping %s: already reported", query)
+                continue
             try:
                 reply = await self.client.ask(query)
             except MarantzError:

@@ -66,7 +66,8 @@ QUERIES: dict[str, list[str]] = {
     "MV?": ["MV", "MVMAX"],
     "MU?": ["MU"],
     "SI?": ["SI"],
-    "MS?": ["MS", "SYSMI", "SYSDA"],
+    # As an SR6015 answers (18 Dec 2026), plus SYSDA.
+    "MS?": ["MS", "PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE CTRL", "SYSMI", "SYSDA"],
     "SD?": ["SD"],
     "SLP?": ["SLP"],
     "STBY?": ["STBY"],

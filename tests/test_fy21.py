@@ -363,3 +363,14 @@ async def test_button_follows_receiver_events(
     assert hass.states.get(mode).state == "Game"
     assert hass.states.get(MAIN).attributes["sound_mode"] == "Game"
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_queries_answered_by_ms_are_skipped(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    entry = await setup_sr6015(hass, receiver)
+    # MS? already reported tone, bass, treble, DRC and LFE.
+    for query in ("PSBAS ?", "PSTRE ?", "PSTONE CTRL ?", "PSDRC ?", "PSLFE ?"):
+        assert query not in receiver.received
+    assert hass.states.get("number.marantz_sr6015_bass").state == "0"
+    await hass.config_entries.async_unload(entry.entry_id)
