@@ -10,8 +10,9 @@ CONF_SERIAL_URL = "serial_url"
 CONF_SOURCES = "sources"
 CONF_SOURCE_NAMES = "source_names"
 CONF_SIGNAL_POLL = "signal_poll"
+CONF_SOUND_MODES = "sound_modes"
+# Removed option (0.2.x), kept only to drop it from saved options.
 CONF_INPUT_SOUND_MODES = "input_sound_modes"
-NO_SOUND_MODE = "none"
 CONF_PROFILE = "profile"
 CONF_MODEL = "model"
 

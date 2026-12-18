@@ -170,25 +170,41 @@ async def test_volume_matches_display(
 
 
 async def test_sound_mode_buttons(hass: HomeAssistant, receiver: FakeReceiver) -> None:
+    from custom_components.marantz_avr.sound_modes import SOUND_MODE_LIST
+
     entry = await setup_sr6015(hass, receiver)
     state = hass.states.get(MAIN)
-    assert state.attributes["sound_mode_list"] == [
-        "Movie",
-        "Music",
-        "Game",
-        "Pure",
-    ]
+    assert state.attributes["sound_mode_list"] == SOUND_MODE_LIST
+    assert state.attributes["sound_mode"] == "Multi Ch Stereo"
     assert state.attributes["sound_mode_raw"] == "MCH STEREO"
+    # The app buttons are stateless buttons.
+    for name, command in (
+        ("movie", "MSMOVIE"),
+        ("music", "MSMUSIC"),
+        ("game", "MSGAME"),
+        ("pure", "MSDIRECT"),
+    ):
+        button = f"button.marantz_sr6015_{name}"
+        assert hass.states.get(button) is not None
+        await _call(hass, "button", "press", entity_id=button)
+        await _sent(receiver, command)
+    assert SOUND_MODE_LIST[:5] == ["Auto", "Movie", "Music", "Game", "Pure"]
+    # Picking a button in the list presses it.
     await _call(
-        hass, "media_player", "select_sound_mode", entity_id=MAIN, sound_mode="Music"
+        hass,
+        "select",
+        "select_option",
+        entity_id="select.marantz_sr6015_sound_mode",
+        option="Music",
     )
     await _sent(receiver, "MSMUSIC")
-    assert hass.states.get(MAIN).attributes["sound_mode"] == "Music"
-    detail = "select.marantz_sr6015_sound_mode_detail"
-    await _call(hass, "select", "select_option", entity_id=detail, option="Stereo")
+    await _call(
+        hass, "media_player", "select_sound_mode", entity_id=MAIN, sound_mode="Stereo"
+    )
     await _sent(receiver, "MSSTEREO")
     await hass.async_block_till_done()
-    assert hass.states.get(detail).state == "Stereo"
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "Stereo"
+    assert hass.states.get("select.marantz_sr6015_sound_mode").state == "Stereo"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -215,7 +231,7 @@ async def test_detail_reached_by_stepping(
     receiver.state["MS"] = "MSSTEREO"
     _cycle(receiver, modes)
     entry = await setup_sr6015(hass, receiver)
-    detail = "select.marantz_sr6015_sound_mode_detail"
+    detail = "select.marantz_sr6015_sound_mode"
     await _call(
         hass, "select", "select_option", entity_id=detail, option="Dolby Surround"
     )
@@ -234,7 +250,7 @@ async def test_detail_not_available(
     receiver.state["MS"] = "MSSTEREO"
     _cycle(receiver, modes)
     entry = await setup_sr6015(hass, receiver)
-    detail = "select.marantz_sr6015_sound_mode_detail"
+    detail = "select.marantz_sr6015_sound_mode"
     with pytest.raises(HomeAssistantError):
         await _call(
             hass, "select", "select_option", entity_id=detail, option="DTS Neural:X"
@@ -289,33 +305,28 @@ async def test_no_signal_poll_while_off(
 
 
 async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -> None:
+    from custom_components.marantz_avr.sound_modes import SOUND_MODE_LIST
+
     receiver.state["MS"] = "MSDOLBY AUDIO-TRUEHD+DSUR"
     entry = await setup_sr6015(hass, receiver)
     surround = hass.states.get("sensor.marantz_sr6015_surround_mode")
     signal = hass.states.get("sensor.marantz_sr6015_audio_input_signal")
     mode = "select.marantz_sr6015_sound_mode"
-    detail = "select.marantz_sr6015_sound_mode_detail"
     # The fake sends SYSMI/SYSDA (as a CINEMA 40 does); those win.
     assert surround.state == "Multi Ch Stereo"
     assert surround.attributes["source_key"] == "SYSMI"
     assert signal.state == "PCM"
-    assert hass.states.get(mode).attributes["options"] == [
-        "Movie",
-        "Music",
-        "Game",
-        "Pure",
-    ]
-    assert hass.states.get(detail).state == "Dolby Surround"
-    await _call(hass, "select", "select_option", entity_id=mode, option="Movie")
+    assert hass.states.get(mode).attributes["options"] == SOUND_MODE_LIST
+    assert hass.states.get(mode).state == "Dolby Surround"
+    # Pressing Movie is never echoed: the select keeps showing what the
+    # receiver reports, and follows its next report.
+    await _call(hass, "button", "press", entity_id="button.marantz_sr6015_movie")
     await _sent(receiver, "MSMOVIE")
+    await receiver.push("MSDOLBY AUDIO-TRUEHD")
+    await asyncio.sleep(0.1)
     await hass.async_block_till_done()
-    assert hass.states.get(mode).state == "Movie"
-    assert hass.states.get(MAIN).attributes["sound_mode"] == "Movie"
-    await _call(hass, "select", "select_option", entity_id=mode, option="Pure")
-    await _sent(receiver, "MSDIRECT")
-    await hass.async_block_till_done()
-    assert hass.states.get(mode).state == "Pure"
-    assert hass.states.get(detail).state == "Direct"
+    assert hass.states.get(mode).state == "Dolby Audio"
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "Dolby Audio"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -350,21 +361,6 @@ async def test_sensors_fall_back_to_raw_values(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_button_follows_receiver_events(
-    hass: HomeAssistant, receiver: FakeReceiver
-) -> None:
-    entry = await setup_sr6015(hass, receiver)
-    mode = "select.marantz_sr6015_sound_mode"
-    # Pressed on the remote: the receiver names the button, then the mode.
-    await receiver.push("MSGAME")
-    await receiver.push("MSDOLBY AUDIO-DSUR")
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
-    assert hass.states.get(mode).state == "Game"
-    assert hass.states.get(MAIN).attributes["sound_mode"] == "Game"
-    await hass.config_entries.async_unload(entry.entry_id)
-
-
 async def test_queries_answered_by_ms_are_skipped(
     hass: HomeAssistant, receiver: FakeReceiver
 ) -> None:
@@ -376,62 +372,14 @@ async def test_queries_answered_by_ms_are_skipped(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_button_remembered_per_input(
-    hass: HomeAssistant, receiver: FakeReceiver
-) -> None:
-    receiver.state["SI"] = "SIBD"
-    entry = await setup_sr6015(hass, receiver)
-    mode = "select.marantz_sr6015_sound_mode"
-    await _call(hass, "select", "select_option", entity_id=mode, option="Movie")
-    await receiver.push("SITV")
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
-    # Nothing picked for TV Audio yet: unknown, not Movie.
-    assert hass.states.get(mode).state == "unknown"
-    await _call(hass, "select", "select_option", entity_id=mode, option="Music")
-    await receiver.push("SIBD")
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
-    assert hass.states.get(mode).state == "Movie"
-    await receiver.push("SITV")
-    await asyncio.sleep(0.1)
-    await hass.async_block_till_done()
-    assert hass.states.get(mode).state == "Music"
-    await hass.config_entries.async_unload(entry.entry_id)
-
-
-async def test_input_sound_mode_applied(
-    hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
-) -> None:
-    from custom_components.marantz_avr import device as device_module
-
-    monkeypatch.setattr(device_module, "INPUT_MODE_DELAY", 0.05)
-    receiver.state["SI"] = "SIBD"
-    entry = await setup_sr6015(
-        hass, receiver, options={"input_sound_modes": {"TV": "Music"}}
-    )
-    mode = "select.marantz_sr6015_sound_mode"
-    # Not applied at startup, only on a change of input.
-    await asyncio.sleep(0.2)
-    assert "MSMUSIC" not in receiver.received
-    await receiver.push("SITV")
-    await _sent(receiver, "MSMUSIC")
-    await hass.async_block_till_done()
-    assert hass.states.get(mode).state == "Music"
-    # An input without a button set is left alone.
-    receiver.received.clear()
-    await receiver.push("SICD")
-    await asyncio.sleep(0.2)
-    assert not any(c.startswith("MS") and c != "MS?" for c in receiver.received)
-    await hass.config_entries.async_unload(entry.entry_id)
-
-
-async def test_options_flow_sound_modes(
+async def test_options_flow_drops_input_sound_modes(
     hass: HomeAssistant, receiver: FakeReceiver
 ) -> None:
     from homeassistant.data_entry_flow import FlowResultType
 
-    entry = await setup_sr6015(hass, receiver)
+    entry = await setup_sr6015(
+        hass, receiver, options={"input_sound_modes": {"TV": "movie"}}
+    )
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -441,13 +389,74 @@ async def test_options_flow_sound_modes(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"TV": "Television"}
     )
-    assert result["step_id"] == "sound_modes"
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"TV": "movie", "BD": "none"}
-    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options["input_sound_modes"] == {"TV": "movie"}
+    assert "input_sound_modes" not in entry.options
     assert entry.options["source_names"] == {"TV": "Television"}
     assert entry.options["signal_poll"] is False
     await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_retired_detail_select_removed(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.marantz_avr.const import DOMAIN
+
+    entry = await setup_sr6015(hass, receiver)
+    await hass.config_entries.async_unload(entry.entry_id)
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "select", DOMAIN, f"{entry.entry_id}_sound_mode_detail", config_entry=entry
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (
+        registry.async_get_entity_id(
+            "select", DOMAIN, f"{entry.entry_id}_sound_mode_detail"
+        )
+        is None
+    )
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_hidden_sound_modes(hass: HomeAssistant, receiver: FakeReceiver) -> None:
+    receiver.state["MS"] = "MSSTEREO"
+    entry = await setup_sr6015(
+        hass, receiver, options={"sound_modes": ["Stereo", "Dolby Surround"]}
+    )
+    mode = "select.marantz_sr6015_sound_mode"
+    assert hass.states.get(MAIN).attributes["sound_mode_list"] == [
+        "Dolby Surround",
+        "Stereo",
+    ]
+    assert hass.states.get(mode).attributes["options"] == ["Dolby Surround", "Stereo"]
+    # The receiver switches to a hidden mode: it still shows as current.
+    await receiver.push("MSMCH STEREO")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Multi Ch Stereo"
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "Multi Ch Stereo"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_options_flow_sound_modes_shown(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    entry = await setup_sr6015(hass, receiver)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "profile": "auto",
+            "sources": ["TV"],
+            "sound_modes": ["Stereo", "Auto"],
+            "signal_poll": True,
+        },
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert entry.options["sound_modes"] == ["Stereo", "Auto"]
+    assert entry.runtime_data.shown_sound_modes() == ["Auto", "Stereo"]
     await hass.config_entries.async_unload(entry.entry_id)

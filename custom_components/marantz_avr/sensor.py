@@ -22,7 +22,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensor entities."""
     device = entry.runtime_data
-    if device.profile.sound_mode_detail:
+    if device.profile.sound_mode_list:
         async_add_entities(
             [
                 MarantzPreferredSensor(
