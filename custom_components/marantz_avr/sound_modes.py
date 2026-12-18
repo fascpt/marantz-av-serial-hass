@@ -8,7 +8,8 @@ one list (with the buttons in it too), and its state always comes from the
 receiver.
 
 The FY21 protocol can set only some surround modes directly; the rest
-(Dolby Surround, DTS Neural:X, DTS Virtual:X and their combined forms) are
+(Dolby Atmos, Dolby Surround, DTS Neural:X, DTS Virtual:X and their
+combined forms) are
 only reported, and are reached by stepping with ``MSRIGHT`` as the remote's
 arrow key does.
 """
@@ -34,6 +35,8 @@ DETAIL_MODES: tuple[DetailMode, ...] = (
     DetailMode("Multi Ch Stereo", "MSMCH STEREO"),
     DetailMode("Virtual", "MSVIRTUAL"),
     DetailMode("Dolby Audio", "MSDOLBY DIGITAL"),
+    # Reported (MSDOLBY ATMOS) for an Atmos signal; there is no command.
+    DetailMode("Dolby Atmos", None),
     DetailMode("Dolby Surround", None),
     DetailMode("DTS", "MSDTS SURROUND"),
     DetailMode("DTS Neural:X", None),
@@ -71,6 +74,8 @@ def detail_label(raw: str | None) -> str | None:
     if not raw:
         return None
     raw = raw.strip().upper()
+    if "ATMOS" in raw:
+        return "Dolby Atmos"
     if "DSUR" in raw:
         return "Dolby Surround"
     if "NEURAL:X" in raw or "NERUAL:X" in raw:  # sic, in the FY21 document

@@ -354,6 +354,7 @@ async def test_sensors_fall_back_to_raw_values(
     await asyncio.sleep(0.1)
     surround = hass.states.get("sensor.marantz_sr6015_surround_mode")
     assert surround.state == "DOLBY ATMOS"
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "Dolby Atmos"
     assert surround.attributes["source_key"] == "MS"
     signal = hass.states.get("sensor.marantz_sr6015_audio_input_signal")
     assert signal.state == "20"
