@@ -66,6 +66,10 @@
       "names": {
         "title": "Input names",
         "description": "Name each input as you like (for example \"Apple TV\"). Leave a field blank to keep the default name."
+      },
+      "sound_modes": {
+        "title": "Sound mode per input",
+        "description": "The receiver never reports the Movie / Music / Game / Pure button over RS-232, so Home Assistant can only know it if it sets it. Pick a button for an input and it is applied 3 seconds after switching to that input (and after power on). Leave \"Don't change\" to keep the receiver's own choice; the Sound mode select then shows the last button picked in Home Assistant for that input."
       }
     }
   },
@@ -92,6 +96,15 @@
         "auto": "Auto (from the model name)",
         "fy21": "FY21 (SR5015/SR6015/SR7015/SR8015)",
         "original": "Original"
+      }
+    },
+    "input_sound_modes": {
+      "options": {
+        "none": "Don't change",
+        "Movie": "Movie",
+        "Music": "Music",
+        "Game": "Game",
+        "Pure": "Pure"
       }
     }
   }

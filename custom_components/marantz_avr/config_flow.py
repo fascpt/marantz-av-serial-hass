@@ -18,6 +18,7 @@ import voluptuous as vol
 
 from .const import (
     CONF_CONNECTION_TYPE,
+    CONF_INPUT_SOUND_MODES,
     CONF_MODEL,
     CONF_PROFILE,
     CONF_SERIAL_URL,
@@ -28,6 +29,7 @@ from .const import (
     CONNECTION_SERIAL,
     DEFAULT_NETWORK_PORT,
     DOMAIN,
+    NO_SOUND_MODE,
     PROFILE_AUTO,
     PROFILE_FY21,
     PROFILE_ORIGINAL,
@@ -280,9 +282,11 @@ class MarantzOptionsFlow(OptionsFlow):
                 for code, name in user_input.items()
                 if code in selected and isinstance(name, str) and name.strip()
             }
-            return self.async_create_entry(
-                data={**self._options, CONF_SOURCE_NAMES: names}
-            )
+            self._options[CONF_SOURCE_NAMES] = names
+            device = getattr(self.config_entry, "runtime_data", None)
+            if device is not None and device.profile.sound_modes:
+                return await self.async_step_sound_modes()
+            return self.async_create_entry(data=self._options)
 
         current = self.config_entry.options.get(CONF_SOURCE_NAMES) or {}
         schema = vol.Schema(
@@ -294,3 +298,45 @@ class MarantzOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(step_id="names", data_schema=schema)
+
+    async def async_step_sound_modes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a sound mode button to apply when switching to each input (FY21).
+
+        The receiver never reports the button over serial, so applying it on
+        every input change is the only way for HA to know it for sure.
+        """
+        selected: list[str] = self._options.get(CONF_SOURCES, [])
+        device = self.config_entry.runtime_data
+        buttons = list(device.profile.sound_modes or {})
+        if user_input is not None:
+            modes = {
+                code: mode
+                for code, mode in user_input.items()
+                if code in selected and mode in buttons
+            }
+            return self.async_create_entry(
+                data={**self._options, CONF_INPUT_SOUND_MODES: modes}
+            )
+
+        current = self.config_entry.options.get(CONF_INPUT_SOUND_MODES) or {}
+        choices = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[NO_SOUND_MODE, *buttons],
+                translation_key=CONF_INPUT_SOUND_MODES,
+            )
+        )
+        schema = vol.Schema(
+            {
+                vol.Required(code, default=current.get(code, NO_SOUND_MODE)): choices
+                for code in selected
+            }
+        )
+        return self.async_show_form(
+            step_id="sound_modes",
+            data_schema=schema,
+            description_placeholders={
+                "inputs": ", ".join(device.source_name(code) for code in selected)
+            },
+        )

@@ -398,3 +398,56 @@ async def test_button_remembered_per_input(
     await hass.async_block_till_done()
     assert hass.states.get(mode).state == "Music"
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_input_sound_mode_applied(
+    hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
+) -> None:
+    from custom_components.marantz_avr import device as device_module
+
+    monkeypatch.setattr(device_module, "INPUT_MODE_DELAY", 0.05)
+    receiver.state["SI"] = "SIBD"
+    entry = await setup_sr6015(
+        hass, receiver, options={"input_sound_modes": {"TV": "Music"}}
+    )
+    mode = "select.marantz_sr6015_sound_mode"
+    # Not applied at startup, only on a change of input.
+    await asyncio.sleep(0.2)
+    assert "MSMUSIC" not in receiver.received
+    await receiver.push("SITV")
+    await _sent(receiver, "MSMUSIC")
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Music"
+    # An input without a button set is left alone.
+    receiver.received.clear()
+    await receiver.push("SICD")
+    await asyncio.sleep(0.2)
+    assert not any(c.startswith("MS") and c != "MS?" for c in receiver.received)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_options_flow_sound_modes(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    from homeassistant.data_entry_flow import FlowResultType
+
+    entry = await setup_sr6015(hass, receiver)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"profile": "auto", "sources": ["TV", "BD"], "signal_poll": False},
+    )
+    assert result["step_id"] == "names"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"TV": "Television"}
+    )
+    assert result["step_id"] == "sound_modes"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"TV": "Movie", "BD": "none"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["input_sound_modes"] == {"TV": "Movie"}
+    assert entry.options["source_names"] == {"TV": "Television"}
+    assert entry.options["signal_poll"] is False
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)

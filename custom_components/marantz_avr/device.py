@@ -18,6 +18,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_INPUT_SOUND_MODES,
     CONF_MODEL,
     CONF_SIGNAL_POLL,
     CONF_SOURCE_NAMES,
@@ -41,6 +42,9 @@ _PERSISTED_PREFIXES = ("SSFUN:", "SSSOD:")
 # Persisted (not a receiver key): the FY21 sound mode button last picked,
 # per input (stored as "_sound_category:<input>").
 _CATEGORY_KEY = SOUND_CATEGORY_KEY = "_sound_category"
+# Wait after an input change (or power on) before applying its button, so
+# the receiver has finished switching (it re-sends mode and levels).
+INPUT_MODE_DELAY = 3.0
 # How long to wait for the reported mode to change after one MSRIGHT.
 _STEP_TIMEOUT = 3.0
 
@@ -73,6 +77,8 @@ class MarantzDevice:
         self._refresh_task: asyncio.Task[None] | None = None
         self._info_unsub: CALLBACK_TYPE | None = None
         self._full_refresh_unsub: CALLBACK_TYPE | None = None
+        self._input_mode_unsub: CALLBACK_TYPE | None = None
+        self._input: str | None = None
         self._main_power: str | None = None
         self._ms_changed = asyncio.Event()
 
@@ -117,7 +123,7 @@ class MarantzDevice:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        for attr in ("_info_unsub", "_full_refresh_unsub"):
+        for attr in ("_info_unsub", "_full_refresh_unsub", "_input_mode_unsub"):
             if (unsub := getattr(self, attr)) is not None:
                 unsub()
                 setattr(self, attr, None)
@@ -337,7 +343,12 @@ class MarantzDevice:
                 # Settings may have changed while the zone was off.
                 if update.value == "ON" and self._main_power == "OFF":
                     self._schedule_full_refresh()
+                    self._schedule_input_sound_mode()
                 self._main_power = update.value
+            if update.key == "SI":
+                if self._input is not None and update.value != self._input:
+                    self._schedule_input_sound_mode()
+                self._input = update.value
         if new_keys:
             self._schedule_save()
             for listener in list(self._new_key_listeners):
@@ -438,6 +449,30 @@ class MarantzDevice:
             self.hass.async_create_task(self._on_connect())
 
         self._full_refresh_unsub = async_call_later(self.hass, 3, _run)
+
+    @callback
+    def _schedule_input_sound_mode(self) -> None:
+        """Apply the input's sound mode button once the input has settled."""
+        modes = self.entry.options.get(CONF_INPUT_SOUND_MODES) or {}
+        if not modes or not self.profile.sound_modes:
+            return
+        if self._input_mode_unsub is not None:
+            self._input_mode_unsub()
+
+        @callback
+        def _run(_now: Any) -> None:
+            self._input_mode_unsub = None
+            code = self.profile.source_aliases.get(self.get("SI") or "", self.get("SI"))
+            mode = modes.get(code)
+            if (
+                mode in (self.profile.sound_modes or {})
+                and self.get("ZM") == "ON"
+                and self.client.connected
+            ):
+                _LOGGER.debug("Applying sound mode %s for input %s", mode, code)
+                self.hass.async_create_task(self.async_select_sound_category(mode))
+
+        self._input_mode_unsub = async_call_later(self.hass, INPUT_MODE_DELAY, _run)
 
     @callback
     def _schedule_info_poll(self) -> None:
