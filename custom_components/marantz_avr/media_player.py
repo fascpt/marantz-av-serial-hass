@@ -47,6 +47,8 @@ async def async_setup_entry(
 
     def _zones(keys: set[str]) -> list[MarantzZone]:
         new: list[MarantzZone] = []
+        if not device.profile.zones:
+            return new
         for zone, prefix in ((ZONE2, "Z2"), (ZONE3, "Z3")):
             if f"{prefix}PW" in keys and zone not in added:
                 added.add(zone)

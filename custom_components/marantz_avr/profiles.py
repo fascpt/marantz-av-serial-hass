@@ -8,10 +8,11 @@ document.  Each profile runs side by side: a receiver uses exactly one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 
-from .const import PROFILE_AUTO, PROFILE_FY21, PROFILE_ORIGINAL
+from .const import BASE_QUERIES, PROFILE_AUTO, PROFILE_FY21, PROFILE_ORIGINAL
+from .entity_defs import NUMBERS, SELECTS, SWITCHES, SettingDef
 from .protocol import Pacing
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,11 +27,91 @@ class Profile:
     key: str
     # None = original fire-and-forget pacing.
     pacing: Pacing | None
+    # Queries sent on every refresh besides the settings' own queries.
+    base_queries: tuple[str, ...]
+    # Settings created up front, key -> enabled by default.  None = the
+    # original behaviour: every setting the receiver answers is discovered.
+    static_settings: dict[str, bool] | None = None
+    # Keys still discovered from replies (channel levels, signal sensors).
+    dynamic_prefixes: tuple[str, ...] = ()
+    dynamic_excluded: frozenset[str] = field(default_factory=frozenset)
+    zones: bool = True
+
+    def is_static(self, key: str) -> bool:
+        """Return True for a setting created up front."""
+        return self.static_settings is not None and key in self.static_settings
+
+    def allows(self, key: str) -> bool:
+        """Return True if this profile exposes an entity for a state key."""
+        if self.static_settings is None:
+            return True
+        if key in self.static_settings:
+            return True
+        return key.startswith(self.dynamic_prefixes) and key not in (
+            self.dynamic_excluded
+        )
+
+    def enabled_default(self, definition: SettingDef) -> bool:
+        """Return whether a setting's entity is enabled by default."""
+        if self.static_settings is not None and definition.key in self.static_settings:
+            return self.static_settings[definition.key]
+        return definition.enabled_default
+
+    def static_definitions(self) -> list[SettingDef]:
+        """Return the settings created up front, in table order."""
+        if self.static_settings is None:
+            return []
+        return [
+            d for d in (*SELECTS, *SWITCHES, *NUMBERS) if d.key in self.static_settings
+        ]
 
 
-ORIGINAL = Profile(key=PROFILE_ORIGINAL, pacing=None)
+ORIGINAL = Profile(key=PROFILE_ORIGINAL, pacing=None, base_queries=BASE_QUERIES)
 
-FY21 = Profile(key=PROFILE_FY21, pacing=Pacing())
+# The settings an SR6015 user needs, from the FY21 protocol document.
+# Everything else in entity_defs is either missing on these models (Dirac,
+# Auro-3D, DAC filter, tactile transducer, dialog enhancer, IMAX ...),
+# network-only (source names) or North America only (tuner).
+FY21_SETTINGS: dict[str, bool] = {
+    # Enabled by default: queried on every refresh.
+    "PSMULTEQ": True,
+    "PSDYNEQ": True,
+    "PSREFLEV": True,
+    "PSDYNVOL": True,
+    "PSDRC": True,
+    "PSTONE CTRL": True,
+    "PSBAS": True,
+    "PSTRE": True,
+    "PSSWL": True,
+    "PSLFE": True,
+    "MSSMART": True,
+    "STBY": True,
+    "ECO": True,
+    "DIM": True,
+    # Disabled by default: not queried until enabled in Home Assistant.
+    "PSCINEMA EQ": False,
+    "PSLFC": False,
+    "PSCNTAMT": False,
+    "PSMDAX": False,
+    "PSNEURAL": False,
+    "SD": False,
+    "SLP": False,
+    "TR1": False,
+    "TR2": False,
+    "VSAUDIO": False,
+    "BTTX:ONOFF": False,
+}
+
+FY21 = Profile(
+    key=PROFILE_FY21,
+    pacing=Pacing(),
+    base_queries=("PW?", "ZM?", "MV?", "MU?", "SI?", "MS?", "CV?"),
+    static_settings=FY21_SETTINGS,
+    # Channel levels come from CV?, signal sensors from MS?/SSINF.
+    dynamic_prefixes=("CV", "SYSMI", "SYSDA", "SSINF"),
+    dynamic_excluded=frozenset({"CVTTR", "CVTTR:ONOFF"}),
+    zones=False,
+)
 
 PROFILES: dict[str, Profile] = {p.key: p for p in (ORIGINAL, FY21)}
 

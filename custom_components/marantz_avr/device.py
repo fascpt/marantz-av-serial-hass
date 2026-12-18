@@ -12,11 +12,11 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .const import (
-    BASE_QUERIES,
     CONF_SOURCES,
     DOMAIN,
     INFO_POLL_INTERVAL,
@@ -25,7 +25,7 @@ from .const import (
     SOURCE_ALIASES,
     SOURCES,
 )
-from .entity_defs import all_queries
+from .entity_defs import SettingDef, all_queries, slugify_key
 from .profiles import Profile
 from .protocol import MULTI_RESPONSE_QUERIES, MarantzClient, MarantzError, Update
 
@@ -261,7 +261,25 @@ class MarantzDevice:
 
     def refresh_queries(self) -> list[str]:
         """Return the queries that make up a full status refresh."""
-        return list(dict.fromkeys([*BASE_QUERIES, *all_queries(), *INFO_QUERIES]))
+        profile = self.profile
+        if profile.static_settings is None:
+            return list(
+                dict.fromkeys([*profile.base_queries, *all_queries(), *INFO_QUERIES])
+            )
+        settings = [
+            d.query for d in profile.static_definitions() if self._setting_enabled(d)
+        ]
+        return list(dict.fromkeys([*profile.base_queries, *settings, *INFO_QUERIES]))
+
+    def _setting_enabled(self, definition: SettingDef) -> bool:
+        """Return True if a setting's entity is enabled (or will be)."""
+        registry = er.async_get(self.hass)
+        unique_id = f"{self.entry.entry_id}_{slugify_key(definition.key)}"
+        for platform in ("select", "switch", "number"):
+            if entity_id := registry.async_get_entity_id(platform, DOMAIN, unique_id):
+                entry = registry.async_get(entity_id)
+                return entry is not None and not entry.disabled
+        return self.profile.enabled_default(definition)
 
     async def _async_full_refresh(self) -> None:
         queries = self.refresh_queries()
