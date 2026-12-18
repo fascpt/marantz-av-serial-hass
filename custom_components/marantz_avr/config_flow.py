@@ -309,7 +309,8 @@ class MarantzOptionsFlow(OptionsFlow):
         """
         selected: list[str] = self._options.get(CONF_SOURCES, [])
         device = self.config_entry.runtime_data
-        buttons = list(device.profile.sound_modes or {})
+        # Selector option keys must be lowercase for translations (hassfest).
+        buttons = [button.lower() for button in device.profile.sound_modes or {}]
         if user_input is not None:
             modes = {
                 code: mode
@@ -329,7 +330,9 @@ class MarantzOptionsFlow(OptionsFlow):
         )
         schema = vol.Schema(
             {
-                vol.Required(code, default=current.get(code, NO_SOUND_MODE)): choices
+                vol.Required(
+                    code, default=str(current.get(code, NO_SOUND_MODE)).lower()
+                ): choices
                 for code in selected
             }
         )

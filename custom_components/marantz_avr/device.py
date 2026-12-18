@@ -463,12 +463,10 @@ class MarantzDevice:
         def _run(_now: Any) -> None:
             self._input_mode_unsub = None
             code = self.profile.source_aliases.get(self.get("SI") or "", self.get("SI"))
-            mode = modes.get(code)
-            if (
-                mode in (self.profile.sound_modes or {})
-                and self.get("ZM") == "ON"
-                and self.client.connected
-            ):
+            # Options store lowercase keys (hassfest rule); map back to the button.
+            buttons = {b.lower(): b for b in self.profile.sound_modes or {}}
+            mode = buttons.get(str(modes.get(code, "")).lower())
+            if mode is not None and self.get("ZM") == "ON" and self.client.connected:
                 _LOGGER.debug("Applying sound mode %s for input %s", mode, code)
                 self.hass.async_create_task(self.async_select_sound_category(mode))
 

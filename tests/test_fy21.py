@@ -443,10 +443,10 @@ async def test_options_flow_sound_modes(
     )
     assert result["step_id"] == "sound_modes"
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"TV": "Movie", "BD": "none"}
+        result["flow_id"], {"TV": "movie", "BD": "none"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options["input_sound_modes"] == {"TV": "Movie"}
+    assert entry.options["input_sound_modes"] == {"TV": "movie"}
     assert entry.options["source_names"] == {"TV": "Television"}
     assert entry.options["signal_poll"] is False
     await hass.async_block_till_done()
