@@ -374,3 +374,27 @@ async def test_queries_answered_by_ms_are_skipped(
         assert query not in receiver.received
     assert hass.states.get("number.marantz_sr6015_bass").state == "0"
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_button_remembered_per_input(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    receiver.state["SI"] = "SIBD"
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    await _call(hass, "select", "select_option", entity_id=mode, option="Movie")
+    await receiver.push("SITV")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    # Nothing picked for TV Audio yet: unknown, not Movie.
+    assert hass.states.get(mode).state == "unknown"
+    await _call(hass, "select", "select_option", entity_id=mode, option="Music")
+    await receiver.push("SIBD")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Movie"
+    await receiver.push("SITV")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Music"
+    await hass.config_entries.async_unload(entry.entry_id)

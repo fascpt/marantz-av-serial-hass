@@ -68,7 +68,7 @@ class MarantzSoundMode(MarantzEntity, SelectEntity):
 
     def __init__(self, device: MarantzDevice) -> None:
         """Initialize."""
-        super().__init__(device, MAIN, ("MS", SOUND_CATEGORY_KEY))
+        super().__init__(device, MAIN, ("MS", "SI", SOUND_CATEGORY_KEY))
         self._attr_unique_id = f"{device.entry.entry_id}_sound_mode"
         self._attr_options = list(device.profile.sound_modes or {})
 

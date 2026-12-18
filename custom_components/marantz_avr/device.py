@@ -38,7 +38,8 @@ STORAGE_VERSION = 1
 # Keys whose presence is persisted so entities exist even if the receiver
 # can't be queried at startup.
 _PERSISTED_PREFIXES = ("SSFUN:", "SSSOD:")
-# Persisted (not a receiver key): the FY21 sound mode button last picked.
+# Persisted (not a receiver key): the FY21 sound mode button last picked,
+# per input (stored as "_sound_category:<input>").
 _CATEGORY_KEY = SOUND_CATEGORY_KEY = "_sound_category"
 # How long to wait for the reported mode to change after one MSRIGHT.
 _STEP_TIMEOUT = 3.0
@@ -210,13 +211,16 @@ class MarantzDevice:
     def sound_category(self) -> str | None:
         """Return the active app button (Movie, Music, Game or Pure).
 
-        The protocol reports the active mode, not the button, so this is
-        the button last picked here unless the mode itself names one.
+        The serial protocol reports the active mode, never the button (an
+        SR6015 doesn't even echo MSMOVIE).  The receiver keeps a button per
+        input, so this is the button last picked here for the current
+        input, or None if none was picked for it yet.  Direct and Pure
+        Direct are reported, so Pure is always known.
         """
         raw = self.get("MS")
         if category := category_from_mode(raw):
             return category
-        last = self._persisted.get(_CATEGORY_KEY)
+        last = self._persisted.get(self._category_key())
         if last == "Pure":
             # Pure is only Direct or Pure Direct; anything else means a change.
             return None
@@ -228,11 +232,16 @@ class MarantzDevice:
         self._remember_category(category)
         await self.async_send(command)
 
+    def _category_key(self) -> str:
+        """Return the persisted key of the button for the current input."""
+        return f"{_CATEGORY_KEY}:{self.get('SI') or ''}"
+
     @callback
     def _remember_category(self, category: str) -> None:
-        if self._persisted.get(_CATEGORY_KEY) == category:
+        key = self._category_key()
+        if self._persisted.get(key) == category:
             return
-        self._persisted[_CATEGORY_KEY] = category
+        self._persisted[key] = category
         self._schedule_save()
         for listener in list(self._key_listeners.get(SOUND_CATEGORY_KEY, ())):
             listener()

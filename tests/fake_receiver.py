@@ -260,6 +260,9 @@ class FakeReceiver:
         if command.startswith("SI"):
             self.state["SI"] = command
             return [command]
+        if command in ("MSMOVIE", "MSMUSIC", "MSGAME"):
+            # An SR6015 switches button but reports only the actual mode.
+            return [self.state["MS"]]
         if command.startswith("MSSMART"):
             return []  # not supported by the CINEMA 40 capture
         if command.startswith("MS") and command not in ("MS?",):
