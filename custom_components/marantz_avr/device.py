@@ -217,6 +217,11 @@ class MarantzDevice:
             return list(sources)
         return [code for code in sources if code not in hidden]
 
+    def source_names(self) -> list[str]:
+        """Return the enabled sources' display names, A to Z (renames included)."""
+        names = [self.source_name(code) for code in self.enabled_sources()]
+        return sorted(names, key=str.casefold)
+
     def enabled_sources(self) -> list[str]:
         """Return the source codes selected by the user (or the defaults)."""
         selected = self.entry.options.get(CONF_SOURCES)
