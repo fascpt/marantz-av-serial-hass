@@ -177,17 +177,8 @@ async def test_sound_mode_buttons(hass: HomeAssistant, receiver: FakeReceiver) -
     assert state.attributes["sound_mode_list"] == SOUND_MODE_LIST
     assert state.attributes["sound_mode"] == "Multi Ch Stereo"
     assert state.attributes["sound_mode_raw"] == "MCH STEREO"
-    # The app buttons are stateless buttons.
-    for name, command in (
-        ("movie", "MSMOVIE"),
-        ("music", "MSMUSIC"),
-        ("game", "MSGAME"),
-        ("pure", "MSDIRECT"),
-    ):
-        button = f"button.marantz_sr6015_{name}"
-        assert hass.states.get(button) is not None
-        await _call(hass, "button", "press", entity_id=button)
-        await _sent(receiver, command)
+    # The app buttons are in the list, not separate entities.
+    assert not hass.states.async_entity_ids("button")
     assert SOUND_MODE_LIST[:5] == ["Auto", "Movie", "Music", "Game", "Pure"]
     # Picking a button in the list presses it.
     await _call(
@@ -324,7 +315,7 @@ async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -
     assert hass.states.get(mode).state == "Dolby Atmos / Dolby Surround"
     # Pressing Movie is never echoed: the select keeps showing what the
     # receiver reports, and follows its next report.
-    await _call(hass, "button", "press", entity_id="button.marantz_sr6015_movie")
+    await _call(hass, "select", "select_option", entity_id=mode, option="Movie")
     await _sent(receiver, "MSMOVIE")
     await receiver.push("MSDOLBY AUDIO-TRUEHD")
     await asyncio.sleep(0.1)
@@ -523,4 +514,55 @@ async def test_dts_command_that_does_not_land_steps(
     await _call(hass, "select", "select_option", entity_id=mode, option="DTS")
     assert receiver.received.count("MSRIGHT") == 3
     assert hass.states.get(mode).state == "DTS"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_mode_reread_after_button(
+    hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
+) -> None:
+    from homeassistant.core import Event, callback
+
+    from custom_components.marantz_avr import device as device_module
+
+    monkeypatch.setattr(device_module, "BUTTON_SETTLE", 0.1)
+    receiver.state["MS"] = "MSSTEREO"
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    events: list[Event] = []
+
+    @callback
+    def _record(event: Event) -> None:
+        events.append(event)
+
+    hass.bus.async_listen("state_changed", _record)
+    receiver.received.clear()
+    await _call(hass, "select", "select_option", entity_id=mode, option="Movie")
+    await _sent(receiver, "MSMOVIE")
+    # The receiver stays in Stereo and doesn't echo MSMOVIE: the mode is
+    # re-read, and the state is written again even though it's unchanged,
+    # so a dashboard picker drops "Movie".
+    await _sent(receiver, "MS?")
+    await asyncio.sleep(0.2)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Stereo"
+    assert any(e.data["entity_id"] == mode for e in events)
+    assert any(e.data["entity_id"] == MAIN for e in events)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_retired_buttons_removed(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.marantz_avr.const import DOMAIN
+
+    entry = await setup_sr6015(hass, receiver)
+    await hass.config_entries.async_unload(entry.entry_id)
+    registry = er.async_get(hass)
+    unique_id = f"{entry.entry_id}_button_movie"
+    registry.async_get_or_create("button", DOMAIN, unique_id, config_entry=entry)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get_entity_id("button", DOMAIN, unique_id) is None
     await hass.config_entries.async_unload(entry.entry_id)

@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MarantzConfigEntry
 from .const import DOMAIN, SOUND_MODES, ZONE_FOLLOW_MAIN
-from .device import MarantzDevice
+from .device import MODE_REFRESH_KEY, MarantzDevice
 from .entity import MarantzEntity
 from .entity_defs import MAIN, ZONE2, ZONE3, _tuner_frequency
 from .protocol import decode_volume, encode_volume
@@ -280,6 +280,16 @@ class MarantzMainZone(MarantzZone):
             "SYSMI",
             "SYSDA",
         )
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe; every mode report rewrites the state (FY21)."""
+        await super().async_added_to_hass()
+        if self._device.profile.sound_mode_list:
+            self.async_on_remove(
+                self._device.subscribe(
+                    (MODE_REFRESH_KEY, "MS", "SYSMI"), self._handle_forced_update
+                )
+            )
 
     def _cmd_power(self, on: bool) -> str:
         return "ZMON" if on else "ZMOFF"

@@ -1,11 +1,10 @@
-"""FY21 sound modes: four app buttons and one surround mode list.
+"""FY21 sound modes: one list of app buttons and surround modes.
 
 The Marantz app's Movie, Music, Game and Pure buttons are commands only: an
 SR6015 never reports which one is active, and the receiver keeps one per
-input and incoming signal, so Home Assistant offers them as buttons, with
-no state that could drift.  The surround mode the receiver reports is the
-one list (with the buttons in it too), and its state always comes from the
-receiver.
+input and incoming signal.  They sit in the one list with the surround
+modes; the list's state always comes from the receiver, and the mode is
+re-read shortly after a button so the pickers show what it chose.
 
 The FY21 protocol can set only some surround modes directly; the rest
 (Dolby Atmos / Dolby Surround, DTS Neural:X, DTS Virtual:X and their
