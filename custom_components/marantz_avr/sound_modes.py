@@ -81,6 +81,19 @@ SOUND_MODE_LIST: list[str] = [
     ),
 ]
 
+# The list as 0.3.0-0.3.2 knew it, to read a saved "shown" option.
+LEGACY_SOUND_MODE_LIST: list[str] = [m for m in SOUND_MODE_LIST if m != MULTI_CH_IN]
+
+# Names for the hide option, where an entry's own name is source-specific.
+OPTION_LABELS: dict[str, str] = {
+    DOLBY_ATMOS_DSUR: "Dolby Atmos / DSur upmixer (all sources)",
+    NEURAL_X: "Neural:X upmixer (all sources)",
+    VIRTUAL_X: "Virtual:X (DTS and PCM sources)",
+    "Dolby Audio": "Dolby Audio (Dolby sources)",
+    "DTS Surround": "DTS Surround (DTS sources)",
+    MULTI_CH_IN: "Multi Ch In (PCM sources)",
+}
+
 # Most MSRIGHT steps tried before giving up on a mode.
 MAX_STEPS = 10
 
