@@ -256,20 +256,18 @@ async def test_detail_reached_by_stepping(
 async def test_detail_not_available(
     hass: HomeAssistant, receiver: FakeReceiver
 ) -> None:
-    from homeassistant.exceptions import HomeAssistantError
-    import pytest
-
-    modes = ["DOLBY AUDIO-TRUEHD", "STEREO"]
+    modes = ["STEREO", "DOLBY AUDIO-TRUEHD"]
     receiver.state["MS"] = "MSSTEREO"
     _cycle(receiver, modes)
     receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
     entry = await setup_sr6015(hass, receiver)
     detail = "select.marantz_sr6015_sound_mode"
-    with pytest.raises(HomeAssistantError):
-        await _call(
-            hass, "select", "select_option", entity_id=detail, option="Dolby + Neural:X"
-        )
+    # Not offered: no error, the picker shows the real mode again.
+    await _call(
+        hass, "select", "select_option", entity_id=detail, option="Dolby + Neural:X"
+    )
     assert receiver.received.count("MSRIGHT") == 2  # one full cycle
+    assert hass.states.get(detail).state == "Stereo"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
