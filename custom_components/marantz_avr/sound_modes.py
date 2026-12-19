@@ -128,6 +128,7 @@ _FAMILIES: dict[str, frozenset[str]] = {
 _NAMES: dict[tuple[str, str], str] = {
     (DOLBY_ATMOS_DSUR, DTS): "DTS + DSur",
     (DOLBY_ATMOS_DSUR, PCM): "Multi In + DSur",
+    (NEURAL_X, DOLBY): "Dolby + Neural:X",
     (NEURAL_X, DTS): "DTS + Neural:X",
     (NEURAL_X, PCM): "Multi In + Neural:X",
     (VIRTUAL_X, DTS): "DTS + Virtual:X",

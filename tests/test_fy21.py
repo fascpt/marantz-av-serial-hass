@@ -266,7 +266,7 @@ async def test_detail_not_available(
     detail = "select.marantz_sr6015_sound_mode"
     with pytest.raises(HomeAssistantError):
         await _call(
-            hass, "select", "select_option", entity_id=detail, option="DTS Neural:X"
+            hass, "select", "select_option", entity_id=detail, option="Dolby + Neural:X"
         )
     assert receiver.received.count("MSRIGHT") == 2  # one full cycle
     await hass.config_entries.async_unload(entry.entry_id)
@@ -337,9 +337,9 @@ async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -
         "Game",
         "Pure",
         "Direct",
+        "Dolby + Neural:X",
         "Dolby Atmos / Dolby Surround",
         "Dolby Audio",
-        "DTS Neural:X",
         "Multi Ch Stereo",
         "Pure Direct",
         "Stereo",
@@ -705,4 +705,5 @@ def test_source_family() -> None:
     assert source_family("PCM", "DOLBY AUDIO-DSUR") == PCM
     assert display_label("DTS Neural:X", PCM) == "Multi In + Neural:X"
     assert canonical_label("Multi In + Neural:X") == "DTS Neural:X"
+    assert canonical_label("Dolby + Neural:X") == "DTS Neural:X"
     assert canonical_label("Stereo") == "Stereo"
