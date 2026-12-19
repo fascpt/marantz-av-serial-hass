@@ -288,11 +288,11 @@ async def test_signal_info_after_input_change(
 
 
 async def test_signal_poll_option(hass: HomeAssistant, receiver: FakeReceiver) -> None:
-    entry = await setup_sr6015(hass, receiver, options={"signal_poll": False})
-    assert not entry.runtime_data.signal_poll_enabled
+    entry = await setup_sr6015(hass, receiver, options={"signal_poll": True})
+    assert entry.runtime_data.signal_poll_enabled
     await hass.config_entries.async_unload(entry.entry_id)
     entry2 = await setup_sr6015(hass, receiver)
-    assert entry2.runtime_data.signal_poll_enabled
+    assert not entry2.runtime_data.signal_poll_enabled  # off by default
     await hass.config_entries.async_unload(entry2.entry_id)
 
 

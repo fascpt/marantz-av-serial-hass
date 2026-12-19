@@ -278,7 +278,7 @@ class MarantzOptionsFlow(OptionsFlow):
             schema = schema.extend(
                 {
                     vol.Required(
-                        CONF_SIGNAL_POLL, default=current.get(CONF_SIGNAL_POLL, True)
+                        CONF_SIGNAL_POLL, default=current.get(CONF_SIGNAL_POLL, False)
                     ): selector.BooleanSelector(),
                 }
             )

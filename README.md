@@ -103,7 +103,7 @@ The receiver's model name picks a profile; **Configure** can override it.
   modes alphabetically; its state is always the mode the receiver reports. **Configure** can hide the modes you never use, as the
   app's sound mode settings do. The volume slider equals the display
   (46% = 46). Signal info is re-read after an input or sound mode change;
-  the extra 60 s poll can be turned off. Zone 2 is not exposed yet.
+  an extra 60 s poll can be turned on (off by default). Zone 2 is not exposed yet.
 - **Original** (every other model): unchanged behaviour.
 
 Set the log level of `custom_components.marantz_avr` to `debug` to see each

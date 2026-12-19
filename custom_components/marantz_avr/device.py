@@ -135,7 +135,7 @@ class MarantzDevice:
         """Return True if signal info is polled every 60 s while on."""
         if not self.profile.info_poll_optional:
             return True
-        return bool(self.entry.options.get(CONF_SIGNAL_POLL, True))
+        return bool(self.entry.options.get(CONF_SIGNAL_POLL, False))
 
     # -- state helpers ------------------------------------------------------
 
