@@ -472,3 +472,30 @@ async def test_options_flow_sound_modes_shown(
     assert entry.options["sound_modes"] == ["Stereo", "Auto"]
     assert entry.runtime_data.shown_sound_modes() == ["Auto", "Stereo"]
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_command_that_does_not_land_steps(
+    hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
+) -> None:
+    from custom_components.marantz_avr import device as device_module
+
+    monkeypatch.setattr(device_module, "_STEP_TIMEOUT", 0.3)
+    modes = ["DOLBY AUDIO-DSUR", "DOLBY AUDIO-DD", "STEREO"]
+    receiver.state["MS"] = "MSDOLBY AUDIO-DSUR"
+    _cycle(receiver, modes)
+    original = receiver.respond
+
+    def respond(command: str) -> list[str]:
+        if command == "MSDOLBY DIGITAL":
+            # In Dolby Surround the receiver stays put (seen on an SR6015).
+            return [receiver.state["MS"]]
+        return original(command)
+
+    receiver.respond = respond
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    await _call(hass, "select", "select_option", entity_id=mode, option="Dolby Audio")
+    assert "MSDOLBY DIGITAL" in receiver.received
+    assert receiver.received.count("MSRIGHT") == 1
+    assert hass.states.get(mode).state == "Dolby Audio"
+    await hass.config_entries.async_unload(entry.entry_id)

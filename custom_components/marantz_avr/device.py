@@ -227,8 +227,14 @@ class MarantzDevice:
             return
         mode = DETAIL_BY_LABEL[label]
         if mode.command is not None:
+            self._ms_changed.clear()
             await self.async_send(mode.command)
-            return
+            if await self._wait_for_mode(label, _STEP_TIMEOUT):
+                return
+            # Some commands only pick a family: in Dolby Atmos / Dolby
+            # Surround, MSDOLBY DIGITAL can leave the receiver there.  Step
+            # to the mode instead, as the remote's arrow does.
+            _LOGGER.debug("%s did not select %s; stepping", mode.command, label)
         start = self.get("MS")
         for _ in range(MAX_STEPS):
             self._ms_changed.clear()
@@ -247,6 +253,21 @@ class MarantzDevice:
             translation_key="sound_mode_unavailable",
             translation_placeholders={"mode": label},
         )
+
+    async def _wait_for_mode(self, label: str, timeout: float) -> bool:
+        """Wait until the reported mode maps to label (False on timeout)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while detail_label(self.get("MS")) != label:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(self._ms_changed.wait(), remaining)
+            except TimeoutError:
+                return False
+            self._ms_changed.clear()
+        return True
 
     # -- commands -----------------------------------------------------------
 
