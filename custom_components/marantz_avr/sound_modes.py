@@ -95,6 +95,22 @@ OPTION_LABELS: dict[str, str] = {
     MULTI_CH_IN: "Multi Ch In (PCM sources)",
 }
 
+# The order of the app's list (and of MSLEFT / MSRIGHT) inside a button,
+# seen on an SR6015 for Dolby, DTS, DTS:X and PCM sources; the native decode
+# (Dolby Audio, DTS Surround, Multi Ch In) sits right after Stereo.  Modes a
+# source doesn't offer are skipped by the receiver.
+STEP_ORDER: dict[str, int] = {
+    "Stereo": 0,
+    "Dolby Audio": 1,
+    "DTS Surround": 1,
+    MULTI_CH_IN: 1,
+    DOLBY_ATMOS_DSUR: 2,
+    NEURAL_X: 3,
+    VIRTUAL_X: 4,
+    "Multi Ch Stereo": 5,
+    "Virtual": 6,
+}
+
 # Most MSRIGHT steps tried before giving up on a mode.
 MAX_STEPS = 10
 
