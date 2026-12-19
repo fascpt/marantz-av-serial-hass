@@ -174,7 +174,23 @@ async def test_sound_mode_buttons(hass: HomeAssistant, receiver: FakeReceiver) -
 
     entry = await setup_sr6015(hass, receiver)
     state = hass.states.get(MAIN)
-    assert state.attributes["sound_mode_list"] == SOUND_MODE_LIST
+    # The fake plays PCM: the app's PCM list, named as the app does.
+    assert state.attributes["sound_mode_list"] == [
+        "Auto",
+        "Movie",
+        "Music",
+        "Game",
+        "Pure",
+        "Direct",
+        "Multi Ch In",
+        "Multi Ch Stereo",
+        "Multi In + DSur",
+        "Multi In + Neural:X",
+        "Multi In + Virtual:X",
+        "Pure Direct",
+        "Stereo",
+        "Virtual",
+    ]
     assert state.attributes["sound_mode"] == "Multi Ch Stereo"
     assert state.attributes["sound_mode_raw"] == "MCH STEREO"
     # The app buttons are in the list, not separate entities.
@@ -221,6 +237,7 @@ async def test_detail_reached_by_stepping(
     modes = ["DOLBY AUDIO-TRUEHD", "DOLBY AUDIO-TRUEHD+DSUR", "STEREO"]
     receiver.state["MS"] = "MSSTEREO"
     _cycle(receiver, modes)
+    receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
     entry = await setup_sr6015(hass, receiver)
     detail = "select.marantz_sr6015_sound_mode"
     await _call(
@@ -244,6 +261,7 @@ async def test_detail_not_available(
     modes = ["DOLBY AUDIO-TRUEHD", "STEREO"]
     receiver.state["MS"] = "MSSTEREO"
     _cycle(receiver, modes)
+    receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
     entry = await setup_sr6015(hass, receiver)
     detail = "select.marantz_sr6015_sound_mode"
     with pytest.raises(HomeAssistantError):
@@ -300,9 +318,9 @@ async def test_no_signal_poll_while_off(
 
 
 async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -> None:
-    from custom_components.marantz_avr.sound_modes import SOUND_MODE_LIST
 
     receiver.state["MS"] = "MSDOLBY AUDIO-TRUEHD+DSUR"
+    receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
     entry = await setup_sr6015(hass, receiver)
     surround = hass.states.get("sensor.marantz_sr6015_surround_mode")
     signal = hass.states.get("sensor.marantz_sr6015_audio_input_signal")
@@ -310,8 +328,23 @@ async def test_dashboard_entities(hass: HomeAssistant, receiver: FakeReceiver) -
     # The fake sends SYSMI/SYSDA (as a CINEMA 40 does); those win.
     assert surround.state == "Multi Ch Stereo"
     assert surround.attributes["source_key"] == "SYSMI"
-    assert signal.state == "PCM"
-    assert hass.states.get(mode).attributes["options"] == SOUND_MODE_LIST
+    assert signal.state == "Dolby Audio - TrueHD"
+    # A Dolby source: no DTS Surround, Virtual:X or Multi Ch In.
+    assert hass.states.get(mode).attributes["options"] == [
+        "Auto",
+        "Movie",
+        "Music",
+        "Game",
+        "Pure",
+        "Direct",
+        "Dolby Atmos / Dolby Surround",
+        "Dolby Audio",
+        "DTS Neural:X",
+        "Multi Ch Stereo",
+        "Pure Direct",
+        "Stereo",
+        "Virtual",
+    ]
     assert hass.states.get(mode).state == "Dolby Atmos / Dolby Surround"
     # Pressing Movie is never echoed: the select keeps showing what the
     # receiver reports, and follows its next report.
@@ -427,12 +460,13 @@ async def test_hidden_sound_modes(hass: HomeAssistant, receiver: FakeReceiver) -
         options={"sound_modes": ["Stereo", "Dolby Atmos / Dolby Surround"]},
     )
     mode = "select.marantz_sr6015_sound_mode"
+    # PCM source: the DSur entry takes its PCM name.
     assert hass.states.get(MAIN).attributes["sound_mode_list"] == [
-        "Dolby Atmos / Dolby Surround",
+        "Multi In + DSur",
         "Stereo",
     ]
     assert hass.states.get(mode).attributes["options"] == [
-        "Dolby Atmos / Dolby Surround",
+        "Multi In + DSur",
         "Stereo",
     ]
     # The receiver switches to a hidden mode: it still shows as current.
@@ -474,6 +508,7 @@ async def test_command_that_does_not_land_steps(
     modes = ["DOLBY AUDIO-DSUR", "DOLBY AUDIO-DD", "STEREO"]
     receiver.state["MS"] = "MSDOLBY AUDIO-DSUR"
     _cycle(receiver, modes)
+    receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
     original = receiver.respond
 
     def respond(command: str) -> list[str]:
@@ -501,6 +536,7 @@ async def test_dts_command_that_does_not_land_steps(
     modes = ["DTS+NEURAL:X", "DTS+VIRTUAL:X", "STEREO", "DTS SURROUND", "DTS+DSUR"]
     receiver.state["MS"] = "MSDTS+NEURAL:X"
     _cycle(receiver, modes)
+    receiver.state["SYSDA"] = "SYSDA DTS"
     original = receiver.respond
 
     def respond(command: str) -> list[str]:
@@ -577,6 +613,7 @@ async def test_dts_dsur_named_as_in_app(
     modes = ["DTS SURROUND", "DTS+DSUR", "DTS+NEURAL:X"]
     receiver.state["MS"] = "MSDTS+DSUR"
     _cycle(receiver, modes)
+    receiver.state["SYSDA"] = "SYSDA DTS"
     entry = await setup_sr6015(hass, receiver)
     mode = "select.marantz_sr6015_sound_mode"
     state = hass.states.get(mode)
@@ -607,3 +644,65 @@ async def test_old_dts_option_still_shown(
     entry = await setup_sr6015(hass, receiver, options={"sound_modes": ["DTS"]})
     assert entry.runtime_data.shown_sound_modes() == ["DTS Surround"]
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_list_follows_source(hass: HomeAssistant, receiver: FakeReceiver) -> None:
+    receiver.state["MS"] = "MSDTS SURROUND"
+    receiver.state["SYSDA"] = "SYSDA DTS"
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    assert hass.states.get(mode).attributes["options"] == [
+        "Auto",
+        "Movie",
+        "Music",
+        "Game",
+        "Pure",
+        "Direct",
+        "DTS + DSur",
+        "DTS + Neural:X",
+        "DTS + Virtual:X",
+        "DTS Surround",
+        "Multi Ch Stereo",
+        "Pure Direct",
+        "Stereo",
+        "Virtual",
+    ]
+    # Multichannel PCM in Multi Ch In.
+    await receiver.push("SYSDA PCM")
+    await receiver.push("MSMULTI CH IN")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    state = hass.states.get(mode)
+    assert state.state == "Multi Ch In"
+    assert "Multi In + Neural:X" in state.attributes["options"]
+    assert "DTS Surround" not in state.attributes["options"]
+    # Unknown source: the full list.
+    await receiver.push("SYSDA ")
+    await receiver.push("MSSTEREO")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert "Dolby Audio" in hass.states.get(mode).attributes["options"]
+    assert "DTS Surround" in hass.states.get(mode).attributes["options"]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_source_family() -> None:
+    from custom_components.marantz_avr.sound_modes import (
+        DOLBY,
+        DTS,
+        PCM,
+        canonical_label,
+        display_label,
+        source_family,
+    )
+
+    assert source_family("Dolby Atmos - TrueHD") == DOLBY
+    assert source_family("DTS:X MSTR") == DTS
+    assert source_family("PCM") == PCM
+    assert source_family(None, "M CH IN+DSUR") == PCM
+    assert source_family(None, "STEREO") is None
+    # SYSDA wins over the mode (PCM 2.0 in a Dolby upmix).
+    assert source_family("PCM", "DOLBY AUDIO-DSUR") == PCM
+    assert display_label("DTS Neural:X", PCM) == "Multi In + Neural:X"
+    assert canonical_label("Multi In + Neural:X") == "DTS Neural:X"
+    assert canonical_label("Stereo") == "Stereo"

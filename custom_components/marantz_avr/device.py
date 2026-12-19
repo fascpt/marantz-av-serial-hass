@@ -39,8 +39,9 @@ from .sound_modes import (
     canonical_label,
     detail_label,
     display_label,
-    is_dts,
     mode_label,
+    offered,
+    source_family,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -229,18 +230,30 @@ class MarantzDevice:
         shown = ["DTS Surround" if mode == "DTS" else mode for mode in shown]
         return [mode for mode in SOUND_MODE_LIST if mode in shown]
 
-    def _plays_dts(self) -> bool:
-        return is_dts(self.get("MS"), self.get("SYSDA"))
+    def _source_family(self) -> str | None:
+        return source_family(self.get("SYSDA"), self.get("MS"))
 
     def sound_mode_current(self) -> str | None:
         """Return the reported mode, named as the app names it."""
         label = mode_label(self.get("MS"))
-        return display_label(label, self._plays_dts()) if label else None
+        return display_label(label, self._source_family()) if label else None
 
     def sound_mode_options(self) -> list[str]:
-        """Return the shown list (plus the current mode if it is hidden)."""
-        dts = self._plays_dts()
-        options = [display_label(label, dts) for label in self.shown_sound_modes()]
+        """Return the modes the app offers on this source, as it names them.
+
+        Auto and the app buttons come first, the rest alphabetically; modes
+        hidden in the options are left out, and the current mode is always
+        included.
+        """
+        family = self._source_family()
+        names = [
+            display_label(entry, family)
+            for entry in self.shown_sound_modes()
+            if offered(entry, family)
+        ]
+        first = [n for n in names if n == "Auto" or n in BUTTONS]
+        rest = sorted((n for n in names if n not in first), key=str.lower)
+        options = [*first, *rest]
         current = self.sound_mode_current()
         if current and current not in options:
             options.append(current)

@@ -193,7 +193,7 @@ async def test_client_respects_command_spacing(
         ("DTS:X+VIRTUAL:X", "DTS Virtual:X"),
         ("DTS HD MSTR", "DTS Surround"),
         ("VIRTUAL", "Virtual"),
-        ("MULTI CH IN", None),
+        ("MULTI CH IN", "Multi Ch In"),
         (None, None),
     ],
 )
