@@ -162,10 +162,7 @@ class MarantzZone(MarantzEntity, MediaPlayerEntity):
     @property
     def source_list(self) -> list[str]:
         """Return the selectable sources."""
-        names = [
-            self._device.source_name(code) for code in self._device.enabled_sources()
-        ]
-        return ["Main zone source", *names]
+        return ["Main zone source", *self._device.source_names()]
 
     def _source_code(self, name: str) -> str:
         if name == "Main zone source":
@@ -300,10 +297,8 @@ class MarantzMainZone(MarantzZone):
 
     @property
     def source_list(self) -> list[str]:
-        """Return the selectable sources."""
-        return [
-            self._device.source_name(code) for code in self._device.enabled_sources()
-        ]
+        """Return the selectable sources, A to Z."""
+        return self._device.source_names()
 
     @property
     def sound_mode_list(self) -> list[str]:

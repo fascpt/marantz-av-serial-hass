@@ -392,14 +392,14 @@ async def test_source_options(hass: HomeAssistant, receiver: FakeReceiver) -> No
     await _setup(hass, receiver, options={CONF_SOURCES: ["BD", "TV", "NET"]})
     assert hass.states.get(MAIN).attributes[ATTR_INPUT_SOURCE_LIST] == [
         "Blu-ray",
-        "TV Audio",
         "HEOS Music",
+        "TV Audio",
     ]
     assert hass.states.get(ZONE2).attributes[ATTR_INPUT_SOURCE_LIST] == [
         "Main zone source",
         "Blu-ray",
-        "TV Audio",
         "HEOS Music",
+        "TV Audio",
     ]
 
 

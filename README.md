@@ -84,7 +84,8 @@ data:
 and then name each one (for example "Apple TV" for CBL/SAT). Names set here
 win over everything else. Over IP, the receiver's own source names (renamed
 inputs) and hidden-source settings are also read. Over RS-232 the receiver
-doesn't expose them, so set the names here.
+doesn't expose them, so set the names here. The source list is sorted A to Z
+by the name shown, so a renamed input sorts under its new name.
 
 ### Model profiles
 

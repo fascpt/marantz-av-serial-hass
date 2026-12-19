@@ -134,18 +134,19 @@ async def test_inputs_match_the_app(
         hass, receiver, options={"source_names": {"SAT/CBL": "Apple TV"}}
     )
     state = hass.states.get(MAIN)
+    # A to Z by the shown name: the renamed CBL/SAT sorts as "Apple TV".
     assert state.attributes["source_list"] == [
-        "Apple TV",
-        "DVD",
-        "Blu-ray",
-        "Media Player",
-        "Game",
-        "AUX",
         "8K",
-        "TV Audio",
+        "Apple TV",
+        "AUX",
+        "Blu-ray",
         "CD",
+        "DVD",
+        "Game",
+        "Media Player",
         "Phono",
         "Tuner",
+        "TV Audio",
     ]
     assert state.attributes["source"] == "Game"
     await _call(hass, "media_player", "select_source", entity_id=MAIN, source="Game")
