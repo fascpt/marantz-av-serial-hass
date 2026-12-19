@@ -95,13 +95,16 @@ The receiver's model name picks a profile; **Configure** can override it.
   RS-232 integration. One query at a time, each waiting up to 2 s for its
   reply; at least 100 ms between commands; 3 s after power on. About 20
   queries per refresh: settings whose entity is disabled are not queried.
-  Inputs and sound modes follow the Marantz app. Movie, Music, Game and
-  Pure are buttons: the receiver never reports which one is active over
-  RS-232, and it keeps one per input and incoming signal, so HA gives them
-  no state. The *Sound mode* list (on the media player and as its own
-  select) starts with Auto, Movie, Music, Game and Pure, then the other
-  modes alphabetically; its state is always the mode the receiver reports. **Configure** can hide the modes you never use, as the
-  app's sound mode settings do. The volume slider equals the display
+  Inputs and sound modes follow the Marantz app. The *Sound mode* list (on
+  the media player and as its own select) starts with Auto, Movie, Music,
+  Game and Pure, then the other modes alphabetically. Its state is always
+  the mode the receiver reports: the receiver never reports the Movie /
+  Music / Game / Pure button over RS-232, so after one is picked the mode
+  is re-read and the list shows what the receiver chose. Like the app, the
+  list only offers the modes that fit the source (Dolby, DTS or PCM, from
+  the receiver's decoder report) and names them as the app does, e.g.
+  "DTS + DSur", "Dolby + Neural:X" or "Multi In + Neural:X". **Configure** can
+  hide the modes you never use, as the app's sound mode settings do. The volume slider equals the display
   (46% = 46). Signal info is re-read after an input or sound mode change;
   an extra 60 s poll can be turned on (off by default). Zone 2 is not exposed yet.
 - **Original** (every other model): unchanged behaviour.

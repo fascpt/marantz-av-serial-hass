@@ -17,11 +17,10 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MarantzConfigEntry
 from .const import DOMAIN, SOUND_MODES, ZONE_FOLLOW_MAIN
-from .device import MarantzDevice
+from .device import MODE_REFRESH_KEY, MarantzDevice
 from .entity import MarantzEntity
 from .entity_defs import MAIN, ZONE2, ZONE3, _tuner_frequency
 from .protocol import decode_volume, encode_volume
-from .sound_modes import mode_label
 
 ZERO_DB = 80.0
 
@@ -260,11 +259,6 @@ class MarantzMainZone(MarantzZone):
     def __init__(self, device: MarantzDevice) -> None:
         """Initialize the main zone."""
         super().__init__(device, MAIN, "")
-        self._attr_sound_mode_list = (
-            device.shown_sound_modes()
-            if device.profile.sound_mode_list
-            else SOUND_MODES
-        )
         self._power_key = "ZM"
         self._volume_key = "MV"
         self._mute_key = "MU"
@@ -280,6 +274,17 @@ class MarantzMainZone(MarantzZone):
             "SYSMI",
             "SYSDA",
         )
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe; every mode report rewrites the state (FY21)."""
+        await super().async_added_to_hass()
+        if self._device.profile.sound_mode_list:
+            self.async_on_remove(
+                self._device.subscribe(
+                    (MODE_REFRESH_KEY, "MS", "SYSMI", "SYSDA"),
+                    self._handle_forced_update,
+                )
+            )
 
     def _cmd_power(self, on: bool) -> str:
         return "ZMON" if on else "ZMOFF"
@@ -301,10 +306,17 @@ class MarantzMainZone(MarantzZone):
         ]
 
     @property
+    def sound_mode_list(self) -> list[str]:
+        """Return the selectable sound modes."""
+        if self._device.profile.sound_mode_list:
+            return self._device.sound_mode_options()
+        return SOUND_MODES
+
+    @property
     def sound_mode(self) -> str | None:
         """Return the current surround mode, as the receiver reports it."""
         if self._device.profile.sound_mode_list:
-            return mode_label(self._device.get("MS"))
+            return self._device.sound_mode_current()
         return self._device.get("MS")
 
     @property
@@ -322,7 +334,7 @@ class MarantzMainZone(MarantzZone):
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Select a surround mode (FY21: from the one sound mode list)."""
         if self._device.profile.sound_mode_list:
-            if sound_mode not in self._attr_sound_mode_list:
+            if sound_mode not in self.sound_mode_list:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="invalid_sound_mode",

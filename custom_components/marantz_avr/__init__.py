@@ -30,7 +30,6 @@ from .protocol import (
 )
 
 PLATFORMS: list[Platform] = [
-    Platform.BUTTON,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
     Platform.REMOTE,
@@ -62,8 +61,15 @@ async def _async_profile(hass: HomeAssistant, entry: MarantzConfigEntry) -> Prof
     return resolve_profile(option, model)
 
 
-# Entities from earlier versions that no longer exist (unique id suffixes).
-_RETIRED_ENTITIES = ("_sound_mode_detail",)
+# Entities from earlier versions that no longer exist (domain, unique id
+# suffix): the 0.2 detail select and the 0.3.0 app buttons (now in the list).
+_RETIRED_ENTITIES = (
+    ("select", "_sound_mode_detail"),
+    ("button", "_button_movie"),
+    ("button", "_button_music"),
+    ("button", "_button_game"),
+    ("button", "_button_pure"),
+)
 
 
 def _async_remove_retired_entities(
@@ -71,9 +77,9 @@ def _async_remove_retired_entities(
 ) -> None:
     """Drop registry entries of entities that earlier versions created."""
     registry = er.async_get(hass)
-    for suffix in _RETIRED_ENTITIES:
+    for domain, suffix in _RETIRED_ENTITIES:
         unique_id = f"{entry.entry_id}{suffix}"
-        if entity_id := registry.async_get_entity_id("select", DOMAIN, unique_id):
+        if entity_id := registry.async_get_entity_id(domain, DOMAIN, unique_id):
             registry.async_remove(entity_id)
 
 

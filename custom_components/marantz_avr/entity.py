@@ -63,6 +63,20 @@ class MarantzEntity(Entity):
     def _handle_update(self) -> None:
         self.async_write_ha_state()
 
+    @callback
+    def _handle_forced_update(self) -> None:
+        """Write the state even if unchanged, so pickers drop a stale choice.
+
+        A dashboard picker keeps showing the option just picked until the
+        state changes; when the receiver stays in the same mode (or picks a
+        button's mode without reporting it), only a forced write resets it.
+        """
+        self._attr_force_update = True
+        try:
+            self.async_write_ha_state()
+        finally:
+            self._attr_force_update = False
+
 
 class MarantzSettingEntity(MarantzEntity):
     """Entity backed by a single setting definition."""

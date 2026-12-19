@@ -1,17 +1,20 @@
-"""FY21 sound modes: four app buttons and one surround mode list.
+"""FY21 sound modes: one list of app buttons and surround modes.
 
 The Marantz app's Movie, Music, Game and Pure buttons are commands only: an
 SR6015 never reports which one is active, and the receiver keeps one per
-input and incoming signal, so Home Assistant offers them as buttons, with
-no state that could drift.  The surround mode the receiver reports is the
-one list (with the buttons in it too), and its state always comes from the
-receiver.
+input and incoming signal.  They sit in the one list with the surround
+modes; the list's state always comes from the receiver, and the mode is
+re-read shortly after a button so the pickers show what it chose.
 
 The FY21 protocol can set only some surround modes directly; the rest
-(Dolby Atmos / Dolby Surround, DTS Neural:X, DTS Virtual:X and their
-combined forms) are
-only reported, and are reached by stepping with ``MSRIGHT`` as the remote's
-arrow key does.
+(Dolby Atmos / Dolby Surround, DTS Neural:X, DTS Virtual:X, Multi Ch In and
+their combined forms) are only reported, and are reached by stepping with
+``MSRIGHT`` as the remote's arrow key does.
+
+Like the app, the list only offers the modes that fit the source (Dolby,
+DTS or PCM, from SYSDA) and names them as the app does for that source,
+e.g. the Dolby Surround upmixer is "DTS + DSur" on a DTS source.  Over
+RS-232 SYSDA says "PCM" for 2.0 and 5.1 alike, so PCM gets the 5.1 list.
 """
 
 from __future__ import annotations
@@ -20,6 +23,14 @@ from dataclasses import dataclass
 
 # The app shows the Dolby Atmos and Dolby Surround upmixer as one choice.
 DOLBY_ATMOS_DSUR = "Dolby Atmos / Dolby Surround"
+NEURAL_X = "DTS Neural:X"
+VIRTUAL_X = "DTS Virtual:X"
+MULTI_CH_IN = "Multi Ch In"
+
+# Source families, from SYSDA (what the decoder is playing).
+DOLBY = "dolby"
+DTS = "dts"
+PCM = "pcm"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,9 +52,11 @@ DETAIL_MODES: tuple[DetailMode, ...] = (
     # One entry, as in the app: MSDOLBY ATMOS for an Atmos signal, the
     # Dolby Surround upmixer (…+DSUR) otherwise.  There is no command.
     DetailMode(DOLBY_ATMOS_DSUR, None),
-    DetailMode("DTS", "MSDTS SURROUND"),
-    DetailMode("DTS Neural:X", None),
-    DetailMode("DTS Virtual:X", None),
+    DetailMode("DTS Surround", "MSDTS SURROUND"),
+    DetailMode(NEURAL_X, None),
+    DetailMode(VIRTUAL_X, None),
+    # Multichannel PCM decoded as is (MSMULTI CH IN); no command.
+    DetailMode(MULTI_CH_IN, None),
 )
 DETAIL_BY_LABEL = {mode.label: mode for mode in DETAIL_MODES}
 
@@ -80,9 +93,11 @@ def detail_label(raw: str | None) -> str | None:
     if "ATMOS" in raw or "DSUR" in raw:
         return DOLBY_ATMOS_DSUR
     if "NEURAL:X" in raw or "NERUAL:X" in raw:  # sic, in the FY21 document
-        return "DTS Neural:X"
+        return NEURAL_X
     if "VIRTUAL:X" in raw:
-        return "DTS Virtual:X"
+        return VIRTUAL_X
+    if raw.startswith("MULTI CH IN"):
+        return MULTI_CH_IN
     exact = {
         "DIRECT": "Direct",
         "PURE DIRECT": "Pure Direct",
@@ -97,8 +112,63 @@ def detail_label(raw: str | None) -> str | None:
     if raw.startswith("DOLBY"):
         return "Dolby Audio"
     if raw.startswith(("DTS", "IMAX DTS")):
-        return "DTS"
+        return "DTS Surround"
     return None
+
+
+# Modes offered only on some sources (the rest are offered on every source).
+_FAMILIES: dict[str, frozenset[str]] = {
+    "Dolby Audio": frozenset({DOLBY}),
+    "DTS Surround": frozenset({DTS}),
+    MULTI_CH_IN: frozenset({PCM}),
+    VIRTUAL_X: frozenset({DTS, PCM}),
+}
+
+# The app's name for a mode on a source, where it differs from the entry.
+_NAMES: dict[tuple[str, str], str] = {
+    (DOLBY_ATMOS_DSUR, DTS): "DTS + DSur",
+    (DOLBY_ATMOS_DSUR, PCM): "Multi In + DSur",
+    (NEURAL_X, DOLBY): "Dolby + Neural:X",
+    (NEURAL_X, DTS): "DTS + Neural:X",
+    (NEURAL_X, PCM): "Multi In + Neural:X",
+    (VIRTUAL_X, DTS): "DTS + Virtual:X",
+    (VIRTUAL_X, PCM): "Multi In + Virtual:X",
+}
+_ENTRY_BY_NAME = {name: entry for (entry, _family), name in _NAMES.items()}
+
+
+def source_family(decoded: str | None, ms_raw: str | None = None) -> str | None:
+    """Return the source family from SYSDA (or the mode), None if unknown."""
+    for value in (decoded, ms_raw):
+        if not value:
+            continue
+        text = value.strip().upper()
+        if text.startswith(("DTS", "IMAX DTS")):
+            return DTS
+        if text.startswith("DOLBY"):
+            return DOLBY
+        if text.startswith(("PCM", "MULTI CH IN", "M CH IN")):
+            return PCM
+    return None
+
+
+def offered(entry: str, family: str | None) -> bool:
+    """Return True if the app offers this entry on this source."""
+    if family is None or entry not in _FAMILIES:
+        return True
+    return family in _FAMILIES[entry]
+
+
+def display_label(entry: str, family: str | None) -> str:
+    """Return the name the app uses for a list entry on this source."""
+    if family is None:
+        return entry
+    return _NAMES.get((entry, family), entry)
+
+
+def canonical_label(name: str) -> str:
+    """Map a displayed name back to its list entry."""
+    return _ENTRY_BY_NAME.get(name, name)
 
 
 def mode_label(raw: str | None) -> str | None:

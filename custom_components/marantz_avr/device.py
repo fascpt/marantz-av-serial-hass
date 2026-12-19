@@ -36,7 +36,12 @@ from .sound_modes import (
     DETAIL_BY_LABEL,
     MAX_STEPS,
     SOUND_MODE_LIST,
+    canonical_label,
     detail_label,
+    display_label,
+    mode_label,
+    offered,
+    source_family,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +52,12 @@ STORAGE_VERSION = 1
 _PERSISTED_PREFIXES = ("SSFUN:", "SSSOD:")
 # How long to wait for the reported mode to change after one MSRIGHT.
 _STEP_TIMEOUT = 3.0
+# After an app button (Movie, Music, ...) the receiver picks a mode but may
+# not report it; ask once it has settled so the pickers show the real mode.
+BUTTON_SETTLE = 2.0
+# Listener key (not a receiver key) notified after that re-read, even if
+# the mode didn't change: the client drops unchanged values.
+MODE_REFRESH_KEY = "_mode_refresh"
 
 
 class MarantzDevice:
@@ -77,6 +88,7 @@ class MarantzDevice:
         self._refresh_task: asyncio.Task[None] | None = None
         self._info_unsub: CALLBACK_TYPE | None = None
         self._full_refresh_unsub: CALLBACK_TYPE | None = None
+        self._mode_confirm_unsub: CALLBACK_TYPE | None = None
         self._main_power: str | None = None
         self._ms_changed = asyncio.Event()
 
@@ -121,7 +133,7 @@ class MarantzDevice:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        for attr in ("_info_unsub", "_full_refresh_unsub"):
+        for attr in ("_info_unsub", "_full_refresh_unsub", "_mode_confirm_unsub"):
             if (unsub := getattr(self, attr)) is not None:
                 unsub()
                 setattr(self, attr, None)
@@ -214,14 +226,70 @@ class MarantzDevice:
     def shown_sound_modes(self) -> list[str]:
         """Return the FY21 sound modes picked in the options (all if none)."""
         shown = self.entry.options.get(CONF_SOUND_MODES) or SOUND_MODE_LIST
+        # Renamed in 0.3.1, as the app names it.
+        shown = ["DTS Surround" if mode == "DTS" else mode for mode in shown]
         return [mode for mode in SOUND_MODE_LIST if mode in shown]
+
+    def _source_family(self) -> str | None:
+        return source_family(self.get("SYSDA"), self.get("MS"))
+
+    def sound_mode_current(self) -> str | None:
+        """Return the reported mode, named as the app names it."""
+        label = mode_label(self.get("MS"))
+        return display_label(label, self._source_family()) if label else None
+
+    def sound_mode_options(self) -> list[str]:
+        """Return the modes the app offers on this source, as it names them.
+
+        Auto and the app buttons come first, the rest alphabetically; modes
+        hidden in the options are left out, and the current mode is always
+        included.
+        """
+        family = self._source_family()
+        names = [
+            display_label(entry, family)
+            for entry in self.shown_sound_modes()
+            if offered(entry, family)
+        ]
+        first = [n for n in names if n == "Auto" or n in BUTTONS]
+        rest = sorted((n for n in names if n not in first), key=str.lower)
+        options = [*first, *rest]
+        current = self.sound_mode_current()
+        if current and current not in options:
+            options.append(current)
+        return options
 
     async def async_press_sound_button(self, button: str) -> None:
         """Press an app sound mode button (FY21: Movie, Music, Game, Pure)."""
         await self.async_send(BUTTONS[button])
+        self._schedule_mode_confirm()
+
+    @callback
+    def _schedule_mode_confirm(self) -> None:
+        """Re-read the surround mode once the receiver has settled."""
+        if self._mode_confirm_unsub is not None:
+            self._mode_confirm_unsub()
+
+        @callback
+        def _run(_now: Any) -> None:
+            self._mode_confirm_unsub = None
+            if self.client.connected:
+                self.hass.async_create_task(self._async_confirm_mode())
+
+        self._mode_confirm_unsub = async_call_later(self.hass, BUTTON_SETTLE, _run)
+
+    async def _async_confirm_mode(self) -> None:
+        try:
+            await self.client.ask("MS?")
+        except MarantzError:
+            return  # disconnected: the next refresh will catch up
+        await asyncio.sleep(0.3)  # the rest of the multi-line reply
+        for listener in list(self._key_listeners.get(MODE_REFRESH_KEY, ())):
+            listener()
 
     async def async_select_sound_mode(self, label: str) -> None:
         """Select from the FY21 list: press a button or set a mode."""
+        label = canonical_label(label)
         if label in BUTTONS:
             await self.async_press_sound_button(label)
             return
