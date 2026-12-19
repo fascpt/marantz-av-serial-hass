@@ -566,3 +566,36 @@ async def test_retired_buttons_removed(
     await hass.async_block_till_done()
     assert registry.async_get_entity_id("button", DOMAIN, unique_id) is None
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_dts_dsur_named_as_in_app(
+    hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
+) -> None:
+    from custom_components.marantz_avr import device as device_module
+
+    monkeypatch.setattr(device_module, "_STEP_TIMEOUT", 0.3)
+    modes = ["DTS SURROUND", "DTS+DSUR", "DTS+NEURAL:X"]
+    receiver.state["MS"] = "MSDTS+DSUR"
+    _cycle(receiver, modes)
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    state = hass.states.get(mode)
+    assert state.state == "DTS + DSur"
+    assert "DTS + DSur" in state.attributes["options"]
+    assert "Dolby Atmos / Dolby Surround" not in state.attributes["options"]
+    assert hass.states.get(MAIN).attributes["sound_mode"] == "DTS + DSur"
+    # Back on a Dolby source the entry takes its Dolby name again.
+    await receiver.push("MSDOLBY AUDIO-DSUR")
+    await receiver.push("SYSDA Dolby Audio - DD+")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode).state == "Dolby Atmos / Dolby Surround"
+    # Picking the DTS name works too.
+    receiver.state["MS"] = "MSDTS SURROUND"
+    await receiver.push("MSDTS SURROUND")
+    await receiver.push("SYSDA DTS")
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    await _call(hass, "select", "select_option", entity_id=mode, option="DTS + DSur")
+    assert hass.states.get(mode).state == "DTS + DSur"
+    await hass.config_entries.async_unload(entry.entry_id)

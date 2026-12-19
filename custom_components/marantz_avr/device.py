@@ -36,7 +36,11 @@ from .sound_modes import (
     DETAIL_BY_LABEL,
     MAX_STEPS,
     SOUND_MODE_LIST,
+    canonical_label,
     detail_label,
+    display_label,
+    is_dts,
+    mode_label,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -223,6 +227,23 @@ class MarantzDevice:
         shown = self.entry.options.get(CONF_SOUND_MODES) or SOUND_MODE_LIST
         return [mode for mode in SOUND_MODE_LIST if mode in shown]
 
+    def _plays_dts(self) -> bool:
+        return is_dts(self.get("MS"), self.get("SYSDA"))
+
+    def sound_mode_current(self) -> str | None:
+        """Return the reported mode, named as the app names it."""
+        label = mode_label(self.get("MS"))
+        return display_label(label, self._plays_dts()) if label else None
+
+    def sound_mode_options(self) -> list[str]:
+        """Return the shown list (plus the current mode if it is hidden)."""
+        dts = self._plays_dts()
+        options = [display_label(label, dts) for label in self.shown_sound_modes()]
+        current = self.sound_mode_current()
+        if current and current not in options:
+            options.append(current)
+        return options
+
     async def async_press_sound_button(self, button: str) -> None:
         """Press an app sound mode button (FY21: Movie, Music, Game, Pure)."""
         await self.async_send(BUTTONS[button])
@@ -253,6 +274,7 @@ class MarantzDevice:
 
     async def async_select_sound_mode(self, label: str) -> None:
         """Select from the FY21 list: press a button or set a mode."""
+        label = canonical_label(label)
         if label in BUTTONS:
             await self.async_press_sound_button(label)
             return

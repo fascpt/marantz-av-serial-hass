@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 # The app shows the Dolby Atmos and Dolby Surround upmixer as one choice.
 DOLBY_ATMOS_DSUR = "Dolby Atmos / Dolby Surround"
+# The same choice on a DTS source (MSDTS+DSUR), named as the app does.
+DTS_DSUR = "DTS + DSur"
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +100,24 @@ def detail_label(raw: str | None) -> str | None:
     if raw.startswith(("DTS", "IMAX DTS")):
         return "DTS"
     return None
+
+
+def is_dts(ms_raw: str | None, decoded: str | None) -> bool:
+    """Return True if the receiver is playing a DTS source."""
+    for value in (ms_raw, decoded):
+        if value and value.strip().upper().startswith(("DTS", "IMAX DTS")):
+            return True
+    return False
+
+
+def display_label(label: str, dts: bool) -> str:
+    """Return the name the app uses for a list entry on this source."""
+    return DTS_DSUR if dts and label == DOLBY_ATMOS_DSUR else label
+
+
+def canonical_label(label: str) -> str:
+    """Map a displayed name back to its list entry."""
+    return DOLBY_ATMOS_DSUR if label == DTS_DSUR else label
 
 
 def mode_label(raw: str | None) -> str | None:
