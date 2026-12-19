@@ -318,11 +318,12 @@ class MarantzDevice:
             _LOGGER.debug("%s did not select %s; stepping", mode.command, label)
         if await self._async_step_to(label):
             return
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="sound_mode_unavailable",
-            translation_placeholders={"mode": label},
-        )
+        # Not offered for this signal (e.g. Multi Ch In on PCM 2.0: SYSDA says
+        # "PCM" for both).  Expected, so no error: just put the picker back on
+        # the mode the receiver is really in.
+        _LOGGER.debug("%s is not available for the current signal", label)
+        for listener in list(self._key_listeners.get(MODE_REFRESH_KEY, ())):
+            listener()
 
     async def _async_step_to(self, label: str) -> bool:
         """Step with MSLEFT / MSRIGHT towards a mode, in the app's order."""
