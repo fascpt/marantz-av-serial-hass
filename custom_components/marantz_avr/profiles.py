@@ -55,8 +55,7 @@ class Profile:
     volume_scale: float = 98.0
     # Sound mode list on the media player: label -> MS command.  The
     # original profile shows raw MS values and sends MS<label>.
-    sound_modes: dict[str, str] | None = None
-    sound_mode_detail: bool = False
+    sound_mode_list: bool = False
     # Signal info (SSINF) is re-read this long after these keys change.
     info_triggers: tuple[str, ...] = ("SI", "MS", "ZM")
     info_delay: float = 3.0
@@ -146,16 +145,6 @@ FY21_SOURCES: dict[str, str] = {
     "BT": "Bluetooth",
 }
 
-# The Marantz app's sound mode buttons (MS commands in the FY21 document).
-# Pure starts at Direct; Direct and Pure Direct are then picked in the
-# sound mode detail.
-FY21_SOUND_MODES: dict[str, str] = {
-    "Movie": "MSMOVIE",
-    "Music": "MSMUSIC",
-    "Game": "MSGAME",
-    "Pure": "MSDIRECT",
-}
-
 FY21 = Profile(
     key=PROFILE_FY21,
     pacing=Pacing(),
@@ -173,8 +162,7 @@ FY21 = Profile(
     source_aliases={"CBL/SAT": "SAT/CBL"},
     receiver_source_names=False,
     volume_scale=100.0,
-    sound_modes=FY21_SOUND_MODES,
-    sound_mode_detail=True,
+    sound_mode_list=True,
     info_triggers=("SI", "MS"),
     info_delay=2.0,
     info_poll_optional=True,

@@ -18,9 +18,9 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .const import (
-    CONF_INPUT_SOUND_MODES,
     CONF_MODEL,
     CONF_SIGNAL_POLL,
+    CONF_SOUND_MODES,
     CONF_SOURCE_NAMES,
     CONF_SOURCES,
     DOMAIN,
@@ -31,7 +31,13 @@ from .const import (
 from .entity_defs import SettingDef, all_queries, slugify_key
 from .profiles import Profile
 from .protocol import MULTI_RESPONSE_QUERIES, MarantzClient, MarantzError, Update
-from .sound_modes import DETAIL_BY_LABEL, MAX_STEPS, category_from_mode, detail_label
+from .sound_modes import (
+    BUTTONS,
+    DETAIL_BY_LABEL,
+    MAX_STEPS,
+    SOUND_MODE_LIST,
+    detail_label,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,12 +45,6 @@ STORAGE_VERSION = 1
 # Keys whose presence is persisted so entities exist even if the receiver
 # can't be queried at startup.
 _PERSISTED_PREFIXES = ("SSFUN:", "SSSOD:")
-# Persisted (not a receiver key): the FY21 sound mode button last picked,
-# per input (stored as "_sound_category:<input>").
-_CATEGORY_KEY = SOUND_CATEGORY_KEY = "_sound_category"
-# Wait after an input change (or power on) before applying its button, so
-# the receiver has finished switching (it re-sends mode and levels).
-INPUT_MODE_DELAY = 3.0
 # How long to wait for the reported mode to change after one MSRIGHT.
 _STEP_TIMEOUT = 3.0
 
@@ -77,8 +77,6 @@ class MarantzDevice:
         self._refresh_task: asyncio.Task[None] | None = None
         self._info_unsub: CALLBACK_TYPE | None = None
         self._full_refresh_unsub: CALLBACK_TYPE | None = None
-        self._input_mode_unsub: CALLBACK_TYPE | None = None
-        self._input: str | None = None
         self._main_power: str | None = None
         self._ms_changed = asyncio.Event()
 
@@ -123,7 +121,7 @@ class MarantzDevice:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        for attr in ("_info_unsub", "_full_refresh_unsub", "_input_mode_unsub"):
+        for attr in ("_info_unsub", "_full_refresh_unsub"):
             if (unsub := getattr(self, attr)) is not None:
                 unsub()
                 setattr(self, attr, None)
@@ -137,7 +135,7 @@ class MarantzDevice:
         """Return True if signal info is polled every 60 s while on."""
         if not self.profile.info_poll_optional:
             return True
-        return bool(self.entry.options.get(CONF_SIGNAL_POLL, True))
+        return bool(self.entry.options.get(CONF_SIGNAL_POLL, False))
 
     # -- state helpers ------------------------------------------------------
 
@@ -213,51 +211,30 @@ class MarantzDevice:
 
     # -- sound modes ----------------------------------------------------------
 
-    @property
-    def sound_category(self) -> str | None:
-        """Return the active app button (Movie, Music, Game or Pure).
+    def shown_sound_modes(self) -> list[str]:
+        """Return the FY21 sound modes picked in the options (all if none)."""
+        shown = self.entry.options.get(CONF_SOUND_MODES) or SOUND_MODE_LIST
+        return [mode for mode in SOUND_MODE_LIST if mode in shown]
 
-        The serial protocol reports the active mode, never the button (an
-        SR6015 doesn't even echo MSMOVIE).  The receiver keeps a button per
-        input, so this is the button last picked here for the current
-        input, or None if none was picked for it yet.  Direct and Pure
-        Direct are reported, so Pure is always known.
-        """
-        raw = self.get("MS")
-        if category := category_from_mode(raw):
-            return category
-        last = self._persisted.get(self._category_key())
-        if last == "Pure":
-            # Pure is only Direct or Pure Direct; anything else means a change.
-            return None
-        return last
+    async def async_press_sound_button(self, button: str) -> None:
+        """Press an app sound mode button (FY21: Movie, Music, Game, Pure)."""
+        await self.async_send(BUTTONS[button])
 
-    async def async_select_sound_category(self, category: str) -> None:
-        """Select an app button (FY21)."""
-        command = (self.profile.sound_modes or {})[category]
-        self._remember_category(category)
-        await self.async_send(command)
-
-    def _category_key(self) -> str:
-        """Return the persisted key of the button for the current input."""
-        return f"{_CATEGORY_KEY}:{self.get('SI') or ''}"
-
-    @callback
-    def _remember_category(self, category: str) -> None:
-        key = self._category_key()
-        if self._persisted.get(key) == category:
+    async def async_select_sound_mode(self, label: str) -> None:
+        """Select from the FY21 list: press a button or set a mode."""
+        if label in BUTTONS:
+            await self.async_press_sound_button(label)
             return
-        self._persisted[key] = category
-        self._schedule_save()
-        for listener in list(self._key_listeners.get(SOUND_CATEGORY_KEY, ())):
-            listener()
-
-    async def async_select_sound_detail(self, label: str) -> None:
-        """Select a mode inside the current button, stepping if needed."""
         mode = DETAIL_BY_LABEL[label]
         if mode.command is not None:
+            self._ms_changed.clear()
             await self.async_send(mode.command)
-            return
+            if await self._wait_for_mode(label, _STEP_TIMEOUT):
+                return
+            # Some commands only pick a family: in Dolby Atmos / Dolby
+            # Surround, MSDOLBY DIGITAL can leave the receiver there.  Step
+            # to the mode instead, as the remote's arrow does.
+            _LOGGER.debug("%s did not select %s; stepping", mode.command, label)
         start = self.get("MS")
         for _ in range(MAX_STEPS):
             self._ms_changed.clear()
@@ -276,6 +253,21 @@ class MarantzDevice:
             translation_key="sound_mode_unavailable",
             translation_placeholders={"mode": label},
         )
+
+    async def _wait_for_mode(self, label: str, timeout: float) -> bool:
+        """Wait until the reported mode maps to label (False on timeout)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while detail_label(self.get("MS")) != label:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(self._ms_changed.wait(), remaining)
+            except TimeoutError:
+                return False
+            self._ms_changed.clear()
+        return True
 
     # -- commands -----------------------------------------------------------
 
@@ -333,22 +325,13 @@ class MarantzDevice:
                     listener()
             if update.key == "MS":
                 self._ms_changed.set()
-                if (category := category_from_mode(update.value)) is not None:
-                    # The receiver named the button (e.g. MSMOVIE after a
-                    # press on the remote or app): remember it.
-                    self._remember_category(category)
             if update.key in self.profile.info_triggers:
                 self._schedule_info_poll()
             if update.key == "ZM":
                 # Settings may have changed while the zone was off.
                 if update.value == "ON" and self._main_power == "OFF":
                     self._schedule_full_refresh()
-                    self._schedule_input_sound_mode()
                 self._main_power = update.value
-            if update.key == "SI":
-                if self._input is not None and update.value != self._input:
-                    self._schedule_input_sound_mode()
-                self._input = update.value
         if new_keys:
             self._schedule_save()
             for listener in list(self._new_key_listeners):
@@ -449,28 +432,6 @@ class MarantzDevice:
             self.hass.async_create_task(self._on_connect())
 
         self._full_refresh_unsub = async_call_later(self.hass, 3, _run)
-
-    @callback
-    def _schedule_input_sound_mode(self) -> None:
-        """Apply the input's sound mode button once the input has settled."""
-        modes = self.entry.options.get(CONF_INPUT_SOUND_MODES) or {}
-        if not modes or not self.profile.sound_modes:
-            return
-        if self._input_mode_unsub is not None:
-            self._input_mode_unsub()
-
-        @callback
-        def _run(_now: Any) -> None:
-            self._input_mode_unsub = None
-            code = self.profile.source_aliases.get(self.get("SI") or "", self.get("SI"))
-            # Options store lowercase keys (hassfest rule); map back to the button.
-            buttons = {b.lower(): b for b in self.profile.sound_modes or {}}
-            mode = buttons.get(str(modes.get(code, "")).lower())
-            if mode is not None and self.get("ZM") == "ON" and self.client.connected:
-                _LOGGER.debug("Applying sound mode %s for input %s", mode, code)
-                self.hass.async_create_task(self.async_select_sound_category(mode))
-
-        self._input_mode_unsub = async_call_later(self.hass, INPUT_MODE_DELAY, _run)
 
     @callback
     def _schedule_info_poll(self) -> None:

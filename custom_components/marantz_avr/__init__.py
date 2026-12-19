@@ -6,6 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_CONNECTION_TYPE,
@@ -29,6 +30,7 @@ from .protocol import (
 )
 
 PLATFORMS: list[Platform] = [
+    Platform.BUTTON,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
     Platform.REMOTE,
@@ -60,6 +62,21 @@ async def _async_profile(hass: HomeAssistant, entry: MarantzConfigEntry) -> Prof
     return resolve_profile(option, model)
 
 
+# Entities from earlier versions that no longer exist (unique id suffixes).
+_RETIRED_ENTITIES = ("_sound_mode_detail",)
+
+
+def _async_remove_retired_entities(
+    hass: HomeAssistant, entry: MarantzConfigEntry
+) -> None:
+    """Drop registry entries of entities that earlier versions created."""
+    registry = er.async_get(hass)
+    for suffix in _RETIRED_ENTITIES:
+        unique_id = f"{entry.entry_id}{suffix}"
+        if entity_id := registry.async_get_entity_id("select", DOMAIN, unique_id):
+            registry.async_remove(entity_id)
+
+
 def _not_ready(err: Exception) -> ConfigEntryNotReady:
     return ConfigEntryNotReady(
         translation_domain=DOMAIN,
@@ -84,6 +101,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MarantzConfigEntry) -> b
         raise _not_ready(err) from err
 
     entry.runtime_data = device
+    _async_remove_retired_entities(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

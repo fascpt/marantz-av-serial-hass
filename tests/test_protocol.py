@@ -186,8 +186,8 @@ async def test_client_respects_command_spacing(
     [
         ("STEREO", "Stereo"),
         ("MCH STEREO", "Multi Ch Stereo"),
-        ("DOLBY ATMOS", "Dolby Audio"),
-        ("DOLBY AUDIO-TRUEHD+DSUR", "Dolby Surround"),
+        ("DOLBY ATMOS", "Dolby Atmos / Dolby Surround"),
+        ("DOLBY AUDIO-TRUEHD+DSUR", "Dolby Atmos / Dolby Surround"),
         ("DOLBY AUDIO-DD+ +NERUAL:X", "DTS Neural:X"),
         ("NEURAL:X", "DTS Neural:X"),
         ("DTS:X+VIRTUAL:X", "DTS Virtual:X"),

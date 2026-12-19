@@ -1,15 +1,25 @@
-"""FY21 sound mode details, as the Marantz app shows them.
+"""FY21 sound modes: four app buttons and one surround mode list.
 
-Inside each app button (Movie, Music, Game, Pure) the receiver offers modes
-that depend on the input signal.  The FY21 protocol can set only some of
-them directly; the rest (Dolby Surround, DTS Neural:X, DTS Virtual:X and
-their combined forms) are only reported, and are reached by stepping with
-``MSRIGHT`` as the remote's arrow key does.
+The Marantz app's Movie, Music, Game and Pure buttons are commands only: an
+SR6015 never reports which one is active, and the receiver keeps one per
+input and incoming signal, so Home Assistant offers them as buttons, with
+no state that could drift.  The surround mode the receiver reports is the
+one list (with the buttons in it too), and its state always comes from the
+receiver.
+
+The FY21 protocol can set only some surround modes directly; the rest
+(Dolby Atmos / Dolby Surround, DTS Neural:X, DTS Virtual:X and their
+combined forms) are
+only reported, and are reached by stepping with ``MSRIGHT`` as the remote's
+arrow key does.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+# The app shows the Dolby Atmos and Dolby Surround upmixer as one choice.
+DOLBY_ATMOS_DSUR = "Dolby Atmos / Dolby Surround"
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,24 +38,38 @@ DETAIL_MODES: tuple[DetailMode, ...] = (
     DetailMode("Multi Ch Stereo", "MSMCH STEREO"),
     DetailMode("Virtual", "MSVIRTUAL"),
     DetailMode("Dolby Audio", "MSDOLBY DIGITAL"),
-    DetailMode("Dolby Surround", None),
+    # One entry, as in the app: MSDOLBY ATMOS for an Atmos signal, the
+    # Dolby Surround upmixer (…+DSUR) otherwise.  There is no command.
+    DetailMode(DOLBY_ATMOS_DSUR, None),
     DetailMode("DTS", "MSDTS SURROUND"),
     DetailMode("DTS Neural:X", None),
     DetailMode("DTS Virtual:X", None),
 )
 DETAIL_BY_LABEL = {mode.label: mode for mode in DETAIL_MODES}
 
+# The Marantz app's sound mode buttons (MS commands in the FY21 document).
+# Pure starts at Direct; Pure Direct is then picked in the list.
+BUTTONS: dict[str, str] = {
+    "Movie": "MSMOVIE",
+    "Music": "MSMUSIC",
+    "Game": "MSGAME",
+    "Pure": "MSDIRECT",
+}
+
+# The one sound mode list (media player and the Sound mode select): Auto,
+# the app buttons, then the other modes alphabetically.  Picking a button
+# presses it; the state then shows the mode the receiver reports.
+SOUND_MODE_LIST: list[str] = [
+    "Auto",
+    *BUTTONS,
+    *sorted(
+        (mode.label for mode in DETAIL_MODES if mode.label != "Auto"),
+        key=str.lower,
+    ),
+]
+
 # Most MSRIGHT steps tried before giving up on a mode.
 MAX_STEPS = 10
-
-# Reported modes that tell which app button is active.
-_CATEGORY_MODES = {
-    "MOVIE": "Movie",
-    "MUSIC": "Music",
-    "GAME": "Game",
-    "DIRECT": "Pure",
-    "PURE DIRECT": "Pure",
-}
 
 
 def detail_label(raw: str | None) -> str | None:
@@ -53,8 +77,8 @@ def detail_label(raw: str | None) -> str | None:
     if not raw:
         return None
     raw = raw.strip().upper()
-    if "DSUR" in raw:
-        return "Dolby Surround"
+    if "ATMOS" in raw or "DSUR" in raw:
+        return DOLBY_ATMOS_DSUR
     if "NEURAL:X" in raw or "NERUAL:X" in raw:  # sic, in the FY21 document
         return "DTS Neural:X"
     if "VIRTUAL:X" in raw:
@@ -77,8 +101,8 @@ def detail_label(raw: str | None) -> str | None:
     return None
 
 
-def category_from_mode(raw: str | None) -> str | None:
-    """Return the app button if the reported mode names it directly."""
+def mode_label(raw: str | None) -> str | None:
+    """Map a reported MS value to its label (the raw value if unknown)."""
     if not raw:
         return None
-    return _CATEGORY_MODES.get(raw.strip().upper())
+    return detail_label(raw) or raw.strip()
