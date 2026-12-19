@@ -38,6 +38,7 @@ from .sound_modes import (
     LEGACY_SOUND_MODE_LIST,
     MAX_STEPS,
     SOUND_MODE_LIST,
+    STEP_ORDER,
     canonical_label,
     detail_label,
     display_label,
@@ -311,38 +312,60 @@ class MarantzDevice:
             await self.async_send(mode.command)
             if await self._wait_for_mode(label, _STEP_TIMEOUT):
                 return
-            # Some commands only pick a family: in Dolby Atmos / Dolby
-            # Surround, MSDOLBY DIGITAL leaves the receiver there (seen on an
-            # SR6015).  Leave the family through Stereo and send it again:
-            # one short Stereo instead of stepping through several modes.
-            _LOGGER.debug("%s did not select %s; via Stereo", mode.command, label)
-            self._ms_changed.clear()
-            await self.async_send("MSSTEREO")
-            if await self._wait_for_mode("Stereo", _STEP_TIMEOUT):
-                self._ms_changed.clear()
-                await self.async_send(mode.command)
-                if await self._wait_for_mode(label, _STEP_TIMEOUT):
-                    return
-            # Still not there: step to it, as the remote's arrow does.
+            # Some commands only pick a family's default: MSDOLBY DIGITAL
+            # lands on DSur / Atmos, not on Dolby Audio (seen on an SR6015).
+            # Step from wherever it landed.
             _LOGGER.debug("%s did not select %s; stepping", mode.command, label)
-        start = self.get("MS")
-        for _ in range(MAX_STEPS):
-            self._ms_changed.clear()
-            await self.async_send("MSRIGHT")
-            try:
-                await asyncio.wait_for(self._ms_changed.wait(), _STEP_TIMEOUT)
-            except TimeoutError:
-                break  # the mode did not change: nothing else to step to
-            raw = self.get("MS")
-            if detail_label(raw) == label:
-                return
-            if raw == start:
-                break  # back where we started
+        if await self._async_step_to(label):
+            return
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="sound_mode_unavailable",
             translation_placeholders={"mode": label},
         )
+
+    async def _async_step_to(self, label: str) -> bool:
+        """Step with MSLEFT / MSRIGHT towards a mode, in the app's order."""
+        target = STEP_ORDER.get(label)
+        if target is None:
+            return False
+        if STEP_ORDER.get(detail_label(self.get("MS")) or "") is None:
+            # Auto, Direct, ...: not in the stepping list; start from Stereo.
+            self._ms_changed.clear()
+            await self.async_send("MSSTEREO")
+            if not await self._wait_for_mode("Stereo", _STEP_TIMEOUT):
+                return False
+        turns = 0
+        last_direction: str | None = None
+        seen: set[str] = set()
+        for _ in range(MAX_STEPS):
+            raw = self.get("MS") or ""
+            current = detail_label(raw)
+            if current == label:
+                return True
+            if raw in seen:
+                return False  # wrapped round or back again: not offered
+            seen.add(raw)
+            position = STEP_ORDER.get(current or "")
+            if position is None:
+                return False
+            direction = "MSRIGHT" if position < target else "MSLEFT"
+            if position == target:
+                # Another mode at the same place (e.g. Dolby Audio while
+                # DTS Surround was asked for): not offered on this source.
+                return False
+            if last_direction is not None and direction != last_direction:
+                turns += 1
+                if turns > 1:
+                    return False  # stepped past it both ways: not offered
+            last_direction = direction
+            self._ms_changed.clear()
+            await self.async_send(direction)
+            try:
+                await asyncio.wait_for(self._ms_changed.wait(), _STEP_TIMEOUT)
+            except TimeoutError:
+                return False  # end of the list
+        return detail_label(self.get("MS")) == label
 
     async def _wait_for_mode(self, label: str, timeout: float) -> bool:
         """Wait until the reported mode maps to label (False on timeout)."""

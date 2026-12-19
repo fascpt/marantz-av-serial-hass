@@ -9,5 +9,5 @@
   "issue_tracker": "https://github.com/felix920506/marantz-av-serial-hass/issues",
   "loggers": ["custom_components.marantz_avr"],
   "requirements": ["pyserial-asyncio-fast>=0.11"],
-  "version": "0.3.2"
+  "version": "0.3.3"
 }

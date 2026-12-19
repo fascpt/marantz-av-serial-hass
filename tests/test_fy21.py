@@ -216,13 +216,14 @@ async def test_sound_mode_buttons(hass: HomeAssistant, receiver: FakeReceiver) -
 
 
 def _cycle(receiver: FakeReceiver, modes: list[str]) -> None:
-    """Make MSRIGHT step through a fixed list of modes."""
+    """Make MSRIGHT / MSLEFT step through a fixed list of modes (wrapping)."""
     original = receiver.respond
 
     def respond(command: str) -> list[str]:
-        if command == "MSRIGHT":
+        if command in ("MSRIGHT", "MSLEFT"):
             current = receiver.state["MS"][2:]
-            nxt = modes[(modes.index(current) + 1) % len(modes)]
+            step = 1 if command == "MSRIGHT" else -1
+            nxt = modes[(modes.index(current) + step) % len(modes)]
             receiver.state["MS"] = f"MS{nxt}"
             # The receiver re-sends the current mode, then the new one.
             return [f"MS{current}", f"MS{nxt}"]
@@ -234,7 +235,7 @@ def _cycle(receiver: FakeReceiver, modes: list[str]) -> None:
 async def test_detail_reached_by_stepping(
     hass: HomeAssistant, receiver: FakeReceiver
 ) -> None:
-    modes = ["DOLBY AUDIO-TRUEHD", "DOLBY AUDIO-TRUEHD+DSUR", "STEREO"]
+    modes = ["STEREO", "DOLBY AUDIO-TRUEHD", "DOLBY AUDIO-TRUEHD+DSUR"]
     receiver.state["MS"] = "MSSTEREO"
     _cycle(receiver, modes)
     receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
@@ -503,7 +504,7 @@ async def test_command_that_does_not_land_steps(
     from custom_components.marantz_avr import device as device_module
 
     monkeypatch.setattr(device_module, "_STEP_TIMEOUT", 0.3)
-    modes = ["DOLBY AUDIO-DSUR", "DOLBY AUDIO-DD", "STEREO"]
+    modes = ["STEREO", "DOLBY AUDIO-DD", "DOLBY AUDIO-DSUR"]
     receiver.state["MS"] = "MSDOLBY AUDIO-DSUR"
     _cycle(receiver, modes)
     receiver.state["SYSDA"] = "SYSDA Dolby Audio - TrueHD"
@@ -519,10 +520,11 @@ async def test_command_that_does_not_land_steps(
     entry = await setup_sr6015(hass, receiver)
     mode = "select.marantz_sr6015_sound_mode"
     await _call(hass, "select", "select_option", entity_id=mode, option="Dolby Audio")
-    # Always ignored here: via Stereo first, then stepping from Stereo.
-    assert receiver.received.count("MSDOLBY DIGITAL") == 2
-    assert "MSSTEREO" in receiver.received
-    assert receiver.received.count("MSRIGHT") == 2
+    # Ignored here: one step left, as in the app's list.
+    assert receiver.received.count("MSDOLBY DIGITAL") == 1
+    assert "MSSTEREO" not in receiver.received
+    assert "MSRIGHT" not in receiver.received
+    assert receiver.received.count("MSLEFT") == 1
     assert hass.states.get(mode).state == "Dolby Audio"
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -533,7 +535,7 @@ async def test_dts_command_that_does_not_land_steps(
     from custom_components.marantz_avr import device as device_module
 
     monkeypatch.setattr(device_module, "_STEP_TIMEOUT", 0.3)
-    modes = ["DTS+NEURAL:X", "DTS+VIRTUAL:X", "STEREO", "DTS SURROUND", "DTS+DSUR"]
+    modes = ["STEREO", "DTS SURROUND", "DTS+DSUR", "DTS+NEURAL:X", "DTS+VIRTUAL:X"]
     receiver.state["MS"] = "MSDTS+NEURAL:X"
     _cycle(receiver, modes)
     receiver.state["SYSDA"] = "SYSDA DTS"
@@ -548,8 +550,8 @@ async def test_dts_command_that_does_not_land_steps(
     entry = await setup_sr6015(hass, receiver)
     mode = "select.marantz_sr6015_sound_mode"
     await _call(hass, "select", "select_option", entity_id=mode, option="DTS Surround")
-    assert "MSSTEREO" in receiver.received
-    assert receiver.received.count("MSRIGHT") == 1  # from Stereo
+    assert "MSSTEREO" not in receiver.received
+    assert receiver.received.count("MSLEFT") == 2  # Neural:X -> DSur -> DTS
     assert hass.states.get(mode).state == "DTS Surround"
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -690,7 +692,7 @@ async def test_list_follows_source(hass: HomeAssistant, receiver: FakeReceiver) 
 def test_source_family() -> None:
     from custom_components.marantz_avr.sound_modes import (
         DOLBY,
-        DTS,
+        DTS_X,
         PCM,
         canonical_label,
         display_label,
@@ -698,7 +700,7 @@ def test_source_family() -> None:
     )
 
     assert source_family("Dolby Atmos - TrueHD") == DOLBY
-    assert source_family("DTS:X MSTR") == DTS
+    assert source_family("DTS:X MSTR") == DTS_X
     assert source_family("PCM") == PCM
     assert source_family(None, "M CH IN+DSUR") == PCM
     assert source_family(None, "STEREO") is None
@@ -710,22 +712,30 @@ def test_source_family() -> None:
     assert canonical_label("Stereo") == "Stereo"
 
 
-async def test_family_command_via_stereo(
+async def test_family_command_lands_on_default(
     hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
 ) -> None:
+    """MSDOLBY DIGITAL picks DSur / Atmos (seen on an SR6015): step left."""
     from custom_components.marantz_avr import device as device_module
 
     monkeypatch.setattr(device_module, "_STEP_TIMEOUT", 0.3)
-    receiver.state["MS"] = "MSDOLBY AUDIO-DSUR"
-    receiver.state["SYSDA"] = "SYSDA Dolby Audio - DD+"
+    modes = [
+        "STEREO",
+        "DOLBY AUDIO-TRUEHD",
+        "DOLBY ATMOS",
+        "DOLBY AUDIO-TRUEHD+NEURAL:X",
+        "MCH STEREO",
+        "VIRTUAL",
+    ]
+    receiver.state["MS"] = "MSSTEREO"
+    receiver.state["SYSDA"] = "SYSDA Dolby Atmos - TrueHD"
+    _cycle(receiver, modes)
     original = receiver.respond
 
     def respond(command: str) -> list[str]:
         if command == "MSDOLBY DIGITAL":
-            if "DSUR" in receiver.state["MS"]:
-                return [receiver.state["MS"]]  # ignored inside the family
-            receiver.state["MS"] = "MSDOLBY AUDIO-DD+"
-            return [receiver.state["MS"]]
+            receiver.state["MS"] = "MSDOLBY ATMOS"
+            return ["MSDOLBY AUDIO-TRUEHD+DSUR", "MSDOLBY ATMOS"]
         return original(command)
 
     receiver.respond = respond
@@ -734,8 +744,27 @@ async def test_family_command_via_stereo(
     receiver.received.clear()
     await _call(hass, "select", "select_option", entity_id=mode, option="Dolby Audio")
     sent = [c for c in receiver.received if c.startswith("MS") and c != "MS?"]
-    assert sent == ["MSDOLBY DIGITAL", "MSSTEREO", "MSDOLBY DIGITAL"]
+    assert sent == ["MSDOLBY DIGITAL", "MSLEFT"]
     assert hass.states.get(mode).state == "Dolby Audio"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_step_right_from_native(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    modes = ["STEREO", "DTS SURROUND", "DTS+DSUR", "DTS+NEURAL:X", "DTS+VIRTUAL:X"]
+    receiver.state["MS"] = "MSDTS SURROUND"
+    receiver.state["SYSDA"] = "SYSDA DTS"
+    _cycle(receiver, modes)
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    receiver.received.clear()
+    await _call(
+        hass, "select", "select_option", entity_id=mode, option="DTS + Virtual:X"
+    )
+    sent = [c for c in receiver.received if c.startswith("MS") and c != "MS?"]
+    assert sent == ["MSRIGHT", "MSRIGHT", "MSRIGHT"]
+    assert hass.states.get(mode).state == "DTS + Virtual:X"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
