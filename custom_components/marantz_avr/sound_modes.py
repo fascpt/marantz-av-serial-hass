@@ -42,7 +42,7 @@ DETAIL_MODES: tuple[DetailMode, ...] = (
     # One entry, as in the app: MSDOLBY ATMOS for an Atmos signal, the
     # Dolby Surround upmixer (…+DSUR) otherwise.  There is no command.
     DetailMode(DOLBY_ATMOS_DSUR, None),
-    DetailMode("DTS", "MSDTS SURROUND"),
+    DetailMode("DTS Surround", "MSDTS SURROUND"),
     DetailMode("DTS Neural:X", None),
     DetailMode("DTS Virtual:X", None),
 )
@@ -98,7 +98,7 @@ def detail_label(raw: str | None) -> str | None:
     if raw.startswith("DOLBY"):
         return "Dolby Audio"
     if raw.startswith(("DTS", "IMAX DTS")):
-        return "DTS"
+        return "DTS Surround"
     return None
 
 

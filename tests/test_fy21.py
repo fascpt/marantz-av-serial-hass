@@ -511,9 +511,9 @@ async def test_dts_command_that_does_not_land_steps(
     receiver.respond = respond
     entry = await setup_sr6015(hass, receiver)
     mode = "select.marantz_sr6015_sound_mode"
-    await _call(hass, "select", "select_option", entity_id=mode, option="DTS")
+    await _call(hass, "select", "select_option", entity_id=mode, option="DTS Surround")
     assert receiver.received.count("MSRIGHT") == 3
-    assert hass.states.get(mode).state == "DTS"
+    assert hass.states.get(mode).state == "DTS Surround"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -598,4 +598,12 @@ async def test_dts_dsur_named_as_in_app(
     await hass.async_block_till_done()
     await _call(hass, "select", "select_option", entity_id=mode, option="DTS + DSur")
     assert hass.states.get(mode).state == "DTS + DSur"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_old_dts_option_still_shown(
+    hass: HomeAssistant, receiver: FakeReceiver
+) -> None:
+    entry = await setup_sr6015(hass, receiver, options={"sound_modes": ["DTS"]})
+    assert entry.runtime_data.shown_sound_modes() == ["DTS Surround"]
     await hass.config_entries.async_unload(entry.entry_id)

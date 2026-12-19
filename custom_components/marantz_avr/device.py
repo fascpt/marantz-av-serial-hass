@@ -225,6 +225,8 @@ class MarantzDevice:
     def shown_sound_modes(self) -> list[str]:
         """Return the FY21 sound modes picked in the options (all if none)."""
         shown = self.entry.options.get(CONF_SOUND_MODES) or SOUND_MODE_LIST
+        # Renamed in 0.3.1, as the app names it.
+        shown = ["DTS Surround" if mode == "DTS" else mode for mode in shown]
         return [mode for mode in SOUND_MODE_LIST if mode in shown]
 
     def _plays_dts(self) -> bool:
