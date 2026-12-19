@@ -300,8 +300,18 @@ class MarantzDevice:
             if await self._wait_for_mode(label, _STEP_TIMEOUT):
                 return
             # Some commands only pick a family: in Dolby Atmos / Dolby
-            # Surround, MSDOLBY DIGITAL can leave the receiver there.  Step
-            # to the mode instead, as the remote's arrow does.
+            # Surround, MSDOLBY DIGITAL leaves the receiver there (seen on an
+            # SR6015).  Leave the family through Stereo and send it again:
+            # one short Stereo instead of stepping through several modes.
+            _LOGGER.debug("%s did not select %s; via Stereo", mode.command, label)
+            self._ms_changed.clear()
+            await self.async_send("MSSTEREO")
+            if await self._wait_for_mode("Stereo", _STEP_TIMEOUT):
+                self._ms_changed.clear()
+                await self.async_send(mode.command)
+                if await self._wait_for_mode(label, _STEP_TIMEOUT):
+                    return
+            # Still not there: step to it, as the remote's arrow does.
             _LOGGER.debug("%s did not select %s; stepping", mode.command, label)
         start = self.get("MS")
         for _ in range(MAX_STEPS):

@@ -521,8 +521,10 @@ async def test_command_that_does_not_land_steps(
     entry = await setup_sr6015(hass, receiver)
     mode = "select.marantz_sr6015_sound_mode"
     await _call(hass, "select", "select_option", entity_id=mode, option="Dolby Audio")
-    assert "MSDOLBY DIGITAL" in receiver.received
-    assert receiver.received.count("MSRIGHT") == 1
+    # Always ignored here: via Stereo first, then stepping from Stereo.
+    assert receiver.received.count("MSDOLBY DIGITAL") == 2
+    assert "MSSTEREO" in receiver.received
+    assert receiver.received.count("MSRIGHT") == 2
     assert hass.states.get(mode).state == "Dolby Audio"
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -548,7 +550,8 @@ async def test_dts_command_that_does_not_land_steps(
     entry = await setup_sr6015(hass, receiver)
     mode = "select.marantz_sr6015_sound_mode"
     await _call(hass, "select", "select_option", entity_id=mode, option="DTS Surround")
-    assert receiver.received.count("MSRIGHT") == 3
+    assert "MSSTEREO" in receiver.received
+    assert receiver.received.count("MSRIGHT") == 1  # from Stereo
     assert hass.states.get(mode).state == "DTS Surround"
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -707,3 +710,32 @@ def test_source_family() -> None:
     assert canonical_label("Multi In + Neural:X") == "DTS Neural:X"
     assert canonical_label("Dolby + Neural:X") == "DTS Neural:X"
     assert canonical_label("Stereo") == "Stereo"
+
+
+async def test_family_command_via_stereo(
+    hass: HomeAssistant, receiver: FakeReceiver, monkeypatch
+) -> None:
+    from custom_components.marantz_avr import device as device_module
+
+    monkeypatch.setattr(device_module, "_STEP_TIMEOUT", 0.3)
+    receiver.state["MS"] = "MSDOLBY AUDIO-DSUR"
+    receiver.state["SYSDA"] = "SYSDA Dolby Audio - DD+"
+    original = receiver.respond
+
+    def respond(command: str) -> list[str]:
+        if command == "MSDOLBY DIGITAL":
+            if "DSUR" in receiver.state["MS"]:
+                return [receiver.state["MS"]]  # ignored inside the family
+            receiver.state["MS"] = "MSDOLBY AUDIO-DD+"
+            return [receiver.state["MS"]]
+        return original(command)
+
+    receiver.respond = respond
+    entry = await setup_sr6015(hass, receiver)
+    mode = "select.marantz_sr6015_sound_mode"
+    receiver.received.clear()
+    await _call(hass, "select", "select_option", entity_id=mode, option="Dolby Audio")
+    sent = [c for c in receiver.received if c.startswith("MS") and c != "MS?"]
+    assert sent == ["MSDOLBY DIGITAL", "MSSTEREO", "MSDOLBY DIGITAL"]
+    assert hass.states.get(mode).state == "Dolby Audio"
+    await hass.config_entries.async_unload(entry.entry_id)
