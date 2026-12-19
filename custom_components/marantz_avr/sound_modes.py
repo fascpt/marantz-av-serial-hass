@@ -30,6 +30,7 @@ MULTI_CH_IN = "Multi Ch In"
 # Source families, from SYSDA (what the decoder is playing).
 DOLBY = "dolby"
 DTS = "dts"
+DTS_X = "dts_x"  # object-based DTS:X: no upmixers, as in the app
 PCM = "pcm"
 
 
@@ -132,9 +133,11 @@ def detail_label(raw: str | None) -> str | None:
 # Modes offered only on some sources (the rest are offered on every source).
 _FAMILIES: dict[str, frozenset[str]] = {
     "Dolby Audio": frozenset({DOLBY}),
-    "DTS Surround": frozenset({DTS}),
+    "DTS Surround": frozenset({DTS, DTS_X}),
     MULTI_CH_IN: frozenset({PCM}),
-    VIRTUAL_X: frozenset({DTS, PCM}),
+    VIRTUAL_X: frozenset({DTS, DTS_X, PCM}),
+    DOLBY_ATMOS_DSUR: frozenset({DOLBY, DTS, PCM}),
+    NEURAL_X: frozenset({DOLBY, DTS, PCM}),
 }
 
 # The app's name for a mode on a source, where it differs from the entry.
@@ -145,6 +148,8 @@ _NAMES: dict[tuple[str, str], str] = {
     (NEURAL_X, DTS): "DTS + Neural:X",
     (NEURAL_X, PCM): "Multi In + Neural:X",
     (VIRTUAL_X, DTS): "DTS + Virtual:X",
+    ("DTS Surround", DTS_X): "DTS:X",
+    (VIRTUAL_X, DTS_X): "DTS:X + Virtual:X",
     (VIRTUAL_X, PCM): "Multi In + Virtual:X",
 }
 _ENTRY_BY_NAME = {name: entry for (entry, _family), name in _NAMES.items()}
@@ -156,6 +161,8 @@ def source_family(decoded: str | None, ms_raw: str | None = None) -> str | None:
         if not value:
             continue
         text = value.strip().upper()
+        if text.startswith(("DTS:X", "IMAX DTS:X")):
+            return DTS_X
         if text.startswith(("DTS", "IMAX DTS")):
             return DTS
         if text.startswith("DOLBY"):

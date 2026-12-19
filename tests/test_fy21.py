@@ -690,7 +690,7 @@ async def test_list_follows_source(hass: HomeAssistant, receiver: FakeReceiver) 
 def test_source_family() -> None:
     from custom_components.marantz_avr.sound_modes import (
         DOLBY,
-        DTS,
+        DTS_X,
         PCM,
         canonical_label,
         display_label,
@@ -698,7 +698,7 @@ def test_source_family() -> None:
     )
 
     assert source_family("Dolby Atmos - TrueHD") == DOLBY
-    assert source_family("DTS:X MSTR") == DTS
+    assert source_family("DTS:X MSTR") == DTS_X
     assert source_family("PCM") == PCM
     assert source_family(None, "M CH IN+DSUR") == PCM
     assert source_family(None, "STEREO") is None
