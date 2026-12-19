@@ -18,6 +18,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_HIDDEN_SOUND_MODES,
     CONF_MODEL,
     CONF_SIGNAL_POLL,
     CONF_SOUND_MODES,
@@ -34,6 +35,7 @@ from .protocol import MULTI_RESPONSE_QUERIES, MarantzClient, MarantzError, Updat
 from .sound_modes import (
     BUTTONS,
     DETAIL_BY_LABEL,
+    LEGACY_SOUND_MODE_LIST,
     MAX_STEPS,
     SOUND_MODE_LIST,
     canonical_label,
@@ -224,11 +226,21 @@ class MarantzDevice:
     # -- sound modes ----------------------------------------------------------
 
     def shown_sound_modes(self) -> list[str]:
-        """Return the FY21 sound modes picked in the options (all if none)."""
-        shown = self.entry.options.get(CONF_SOUND_MODES) or SOUND_MODE_LIST
-        # Renamed in 0.3.1, as the app names it.
-        shown = ["DTS Surround" if mode == "DTS" else mode for mode in shown]
-        return [mode for mode in SOUND_MODE_LIST if mode in shown]
+        """Return the FY21 sound modes not hidden in the options."""
+        hidden = set(self.hidden_sound_modes())
+        return [mode for mode in SOUND_MODE_LIST if mode not in hidden]
+
+    def hidden_sound_modes(self) -> list[str]:
+        """Return the hidden FY21 sound modes (new modes are never hidden)."""
+        options = self.entry.options
+        if CONF_HIDDEN_SOUND_MODES in options:
+            return list(options[CONF_HIDDEN_SOUND_MODES])
+        shown = options.get(CONF_SOUND_MODES)
+        if not shown:
+            return []
+        # Saved by 0.3.0-0.3.2 as the shown list; "DTS" renamed in 0.3.1.
+        shown = {"DTS Surround" if mode == "DTS" else mode for mode in shown}
+        return [mode for mode in LEGACY_SOUND_MODE_LIST if mode not in shown]
 
     def _source_family(self) -> str | None:
         return source_family(self.get("SYSDA"), self.get("MS"))

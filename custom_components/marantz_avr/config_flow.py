@@ -18,6 +18,7 @@ import voluptuous as vol
 
 from .const import (
     CONF_CONNECTION_TYPE,
+    CONF_HIDDEN_SOUND_MODES,
     CONF_INPUT_SOUND_MODES,
     CONF_MODEL,
     CONF_PROFILE,
@@ -43,7 +44,7 @@ from .protocol import (
     serial_opener,
     tcp_opener,
 )
-from .sound_modes import SOUND_MODE_LIST
+from .sound_modes import OPTION_LABELS, SOUND_MODE_LIST
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -227,6 +228,12 @@ class MarantzOptionsFlow(OptionsFlow):
         """Pick the profile and the inputs shown in the source list."""
         if user_input is not None:
             self._options = {**self.config_entry.options, **user_input}
+            if CONF_SOUND_MODES in user_input:
+                # Store what is hidden, so modes added later start shown.
+                shown = set(self._options.pop(CONF_SOUND_MODES))
+                self._options[CONF_HIDDEN_SOUND_MODES] = [
+                    mode for mode in SOUND_MODE_LIST if mode not in shown
+                ]
             return await self.async_step_names()
 
         device = getattr(self.config_entry, "runtime_data", None)
@@ -269,7 +276,13 @@ class MarantzOptionsFlow(OptionsFlow):
                         CONF_SOUND_MODES, default=device.shown_sound_modes()
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=list(SOUND_MODE_LIST), multiple=True
+                            options=[
+                                selector.SelectOptionDict(
+                                    value=mode, label=OPTION_LABELS.get(mode, mode)
+                                )
+                                for mode in SOUND_MODE_LIST
+                            ],
+                            multiple=True,
                         )
                     ),
                 }

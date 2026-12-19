@@ -10,7 +10,10 @@ CONF_SERIAL_URL = "serial_url"
 CONF_SOURCES = "sources"
 CONF_SOURCE_NAMES = "source_names"
 CONF_SIGNAL_POLL = "signal_poll"
+# 0.3.0-0.3.2 stored the shown modes; since 0.3.3 the hidden ones, so a mode
+# added later is shown until it is hidden.
 CONF_SOUND_MODES = "sound_modes"
+CONF_HIDDEN_SOUND_MODES = "hidden_sound_modes"
 # Removed option (0.2.x), kept only to drop it from saved options.
 CONF_INPUT_SOUND_MODES = "input_sound_modes"
 CONF_PROFILE = "profile"
